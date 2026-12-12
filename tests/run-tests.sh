@@ -236,7 +236,7 @@ EOF
 # 保持 source 在 cli_run 之前
 # 纯 bash/awk 实现，避免依赖 python3（alpine 等精简环境）
 awk 'BEGIN{done=0} /cli_run "\$@"/ && !done {print "source \"$(dirname \"$0\")/commands/fail.sh\""; done=1} {print}' \
-    "$P/app.sh" > "$P/app.sh.tmp" && mv "$P/app.sh.tmp" "$P/app.sh"
+    "$P/app.sh" > "$P/app.sh.tmp" && mv "$P/app.sh.tmp" "$P/app.sh" && chmod +x "$P/app.sh"
 run OUT bash -c "cd '$P' && ./app.sh fail"
 assert_rc 3 "$RUN_RC" "命令函数 return 3 → 进程 rc3"
 

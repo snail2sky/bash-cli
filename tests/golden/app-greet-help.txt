@@ -1,1 +1,22 @@
-bash: line 1: ./app.sh: Permission denied
+USAGE:
+  app.sh greet
+
+DESCRIPTION:
+  打招呼
+  长描述
+
+FLAGS:
+      -f, --force           强制
+      (default: disabled)
+      -h, --help            Show help for command.
+      (default: disabled)
+      -m, --mode <value>    模式
+      (default: normal)
+      -n, --name <value>    名字
+      (required)
+      -q, --quiet           Suppress non-error output.
+      (default: disabled)
+          --trace           Enable shell trace (set -x, stderr).
+      (default: disabled)
+      -v, --verbose         Enable verbose output.
+      (default: disabled)
