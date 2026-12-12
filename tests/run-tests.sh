@@ -9,7 +9,7 @@ export CLI_LANG=en   # 测试断言固定英文，避免 locale 差异
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 FRAMEWORK="$ROOT_DIR/bash-cli.sh"
-WORK="$(mktemp -d "${TMPDIR:-/tmp}/bash-cli-tests.XXXXXX")"
+WORK="$(cd "$(mktemp -d "${TMPDIR:-/tmp}/bash-cli-tests.XXXXXX")" && pwd -P)"   # 物理路径，避免 macOS TMPDIR 尾斜杠产生 //
 trap 'rm -rf "$WORK"' EXIT
 
 PASS=0
