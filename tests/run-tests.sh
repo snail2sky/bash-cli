@@ -324,6 +324,21 @@ assert_contains "$OUT" "app.sh 0.1.0 (bash-cli " "生成项目 --version 含自�
 run OUT bash -c "cd '$P' && ./app.sh -V"
 assert_contains "$OUT" "app.sh 0.1.0" "生成项目 -V"
 
+
+# ============ 20. PATH 调用 init 应自包含 ============
+begin "PATH 调用 init"
+PATHBIN="$WORK/pathbin"; mkdir -p "$PATHBIN"
+cp "$FRAMEWORK" "$PATHBIN/bash-cli.sh"; chmod 755 "$PATHBIN/bash-cli.sh"
+PROJ="$WORK/pathproj"; mkdir -p "$PROJ"
+run OUT bash -c "cd '$PROJ' && PATH=\"$PATHBIN:\$PATH\" bash-cli.sh init pcli.sh"
+assert_contains "$OUT" "Created main CLI script" "PATH 下 init 成功"
+[[ -f "$PROJ/bash-cli.sh" ]] && ok || nok "框架已拷入项目目录"
+[[ -x "$PROJ/pcli.sh" ]] && ok || nok "生成的主脚本可执行"
+run OUT bash -c "cd '$PROJ' && ./pcli.sh --version"
+assert_contains "$OUT" "pcli.sh 0.1.0 (bash-cli " "PATH 生成的项目可运行且报版本"
+run OUT bash -c "cd '$PROJ' && ./pcli.sh --help"
+assert_contains "$(echo "$OUT" | strip_ansi)" "USAGE" "PATH 生成的项目帮助正常"
+
 # ============ 汇总 ============
 TOTAL=$((PASS + FAIL))
 echo

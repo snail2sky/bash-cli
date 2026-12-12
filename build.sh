@@ -8,6 +8,6 @@ VER="$(cat "$ROOT/VERSION" 2>/dev/null || echo "dev")"
 for f in "$ROOT"/src/*.sh; do cat "$f" >> "$TMP"; done
 # 注入版本号（占位符替换，保证产物可复现）
 sed -i.bak "s|__BASH_CLI_VERSION__|${VER}|g" "$TMP" && rm -f "${TMP}.bak"
-chmod +x "$TMP"
+chmod 755 "$TMP"
 mv "$TMP" "$OUT"
 echo "built: $OUT (v${VER}, $(wc -l < "$OUT") 行, $(wc -c < "$OUT") 字节)"

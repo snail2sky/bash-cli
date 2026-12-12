@@ -321,6 +321,17 @@ git tag v1.2.0 && git push --tags          # 触发 Release（产物+sha256+tar.
 ```
 
 
+
+### 安装到 PATH（全局可用）
+```bash
+ln -sf /path/to/bash-cli/bash-cli.sh ~/bin/bash-cli.sh   # 或 cp 一份稳定副本
+chmod +x ~/bin/bash-cli.sh
+bash-cli.sh --version        # 任意目录可用
+bash-cli.sh init mycli.sh    # 会自动把框架拷到项目目录（项目自包含，可直接分发）
+```
+> 注意：文件名必须是 `bash-cli.sh`（生成器模式按 basename 判定）。
+> `init` 会把当前框架复制到项目里，因此生成的项目不依赖 PATH 里的那份。
+
 ### 版本号
 ```bash
 bash-cli.sh --version        # → bash-cli.sh 1.2.1

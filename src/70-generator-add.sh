@@ -86,6 +86,21 @@ EOF
     chmod +x "$main_script_name"
     echo -e "${CLI_COLOR_GREEN}Created main CLI script: ${main_script_name}${CLI_COLOR_RESET}"
 
+    # 把框架拷贝到项目目录：生成的脚本以 source "$(dirname "$0")/bash-cli.sh" 引用，
+    # 因此即使 bash-cli.sh 从 PATH 调用，项目也必须是自包含的（单文件分发友好）
+    local _fw_src="${BASH_SOURCE[0]}"
+    local _fw_dst="./bash-cli.sh"
+    if [[ -f "$_fw_src" ]]; then
+        if [[ ! -f "$_fw_dst" ]] || ! cmp -s "$_fw_src" "$_fw_dst" 2>/dev/null; then
+            if cp -f "$_fw_src" "$_fw_dst" 2>/dev/null; then
+                chmod +x "$_fw_dst"
+                echo -e "${CLI_COLOR_GREEN}Copied framework: ${_fw_dst}${CLI_COLOR_RESET}"
+            else
+                echo -e "${CLI_COLOR_YELLOW}Warning: 未能拷贝框架到 ${_fw_dst}，请手动复制 bash-cli.sh${CLI_COLOR_RESET}" >&2
+            fi
+        fi
+    fi
+
     # Create root command file
     cat << EOF > "${commands_dir}/root.sh"
 #!/usr/bin/env bash
