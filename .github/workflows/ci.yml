@@ -53,6 +53,21 @@ jobs:
           bash -n bash-cli.sh
           for f in src/*.sh tests/*.sh build.sh; do bash -n "$f"; done
 
+
+      - name: macOS 诊断（非阻塞）
+        if: runner.os == 'macOS'
+        continue-on-error: true
+        run: |
+          bash --version | head -1
+          echo "which bash: $(command -v bash)"
+          d=$(mktemp -d); cd "$d"
+          cp "$GITHUB_WORKSPACE/bash-cli.sh" .; chmod +x bash-cli.sh
+          echo "--- init ---"
+          ./bash-cli.sh init app.sh; echo "rc=$?"
+          ls -la
+          echo "--- app.sh head ---"
+          head -5 app.sh 2>/dev/null || echo "(no app.sh)"
+
       - name: 测试套件
         run: bash tests/run-tests.sh
 
