@@ -236,7 +236,13 @@ EOF
 
     if [[ -n "$main_script_path" ]]; then
         local relative_path_from_main
-        relative_path_from_main="$(realpath --relative-to="$(dirname "$main_script_path")" "$command_file")"
+        # 双端绝对化后计算相对路径（BSD/GNU 通吃，不依赖 realpath --relative-to）
+        local _cwd; _cwd="$(pwd -P 2>/dev/null || pwd)"
+        local _main_abs _cmd_abs
+        _main_abs="$(_bundler_get_abs_path "$main_script_path" "$_cwd")"
+        _cmd_abs="$(_bundler_get_abs_path "$command_file" "$_cwd")"
+        local _main_dir="${_main_abs%/*}"; [[ "$_main_dir" == "$_main_abs" ]] && _main_dir="."
+        relative_path_from_main="$(_cli_relpath "$_main_dir" "$_cmd_abs")"
         local source_line="source \"\$(dirname \"\$0\")/${relative_path_from_main}\""
 
         # Check if the source line exists, ignoring lines that are comments

@@ -88,7 +88,7 @@ echo "  工作区: $WORK"
 begin "生成器 init"
 P=$(fixture t1)
 [[ -f "$P/app.sh" ]]; ok
-assert_contains "$(stat -c '%A' "$P/app.sh")" "x" "主脚本可执行"
+[[ -x "$P/app.sh" ]] && ok || nok "主脚本可执行"
 [[ -f "$P/commands/root.sh" ]]; ok
 assert_contains "$(strip_ansi < <(cd "$P" && ./app.sh --help))" "USAGE" "init 后帮助可用"
 
@@ -284,6 +284,21 @@ run OUT bash -c "cd '$P' && NO_COLOR=1 ./app.sh --help"
 assert_contains "$OUT" "AVAILABLE COMMANDS" "root 帮助含命令表（NO_COLOR）"
 golden_check "app-root-help" env NO_COLOR=1 bash -c "cd '$P' && ./app.sh --help"
 golden_check "app-greet-help" env NO_COLOR=1 bash -c "cd '$P' && ./app.sh greet --help"
+
+
+# ============ 17. add 的主脚本路径形式（BSD/GNU 兼容回归）============
+begin "add 路径形式"
+P2=$(fixture t2)
+run OUT bash -c "cd '$P2' && ./bash-cli.sh add p1 --main-script ./app.sh"
+run OUT bash -c "cd '$P2' && ./bash-cli.sh add p2 --main-script '$P2/app.sh'"
+L1=$(grep -c 'commands/p1.sh' "$P2/app.sh")
+L2=$(grep -c 'commands/p2.sh' "$P2/app.sh")
+assert_eq 1 "$L1" "相对 ./ 形式生成正确 source 行"
+assert_eq 1 "$L2" "绝对路径形式生成正确 source 行"
+run OUT bash -c "cd '$P2' && ./app.sh p1"
+assert_contains "$OUT" "Executing command: p1" "生成后可运行（相对）"
+run OUT bash -c "cd '$P2' && ./app.sh p2"
+assert_contains "$OUT" "Executing command: p2" "生成后可运行（绝对）"
 
 # ============ 汇总 ============
 TOTAL=$((PASS + FAIL))

@@ -100,6 +100,45 @@ _cli_check_deprecation() { # <command>
     [[ -n "$msg" ]] && _cli_log 1 "$(printf '\033[33m[deprecated]\033[0m %s: %s' "$1" "$msg")"
     return 0
 }
+# 纯 bash 相对路径：_cli_relpath <base_dir> <target_abs> → 输出相对路径
+# 跨平台（BSD/GNU 通吃），不依赖 realpath --relative-to
+_cli_relpath() {
+    local base="$1" target="$2"
+    # 规范化：去尾部斜杠、去 . 段
+    base="${base%/}"; target="${target%/}"
+    local -a b_raw t_raw b_parts t_parts
+    IFS='/' read -r -a b_raw <<< "${base#/}"
+    IFS='/' read -r -a t_raw <<< "${target#/}"
+    # 归一化：丢弃 "."，处理 ".."
+    _cli_norm_parts() { # 数组名（nameref 不可用于 4.0，改用全局临时数组）
+        local -a out=() comp
+        for comp in "$@"; do
+            case "$comp" in
+                ""|".") continue ;;
+                "..") (( ${#out[@]} > 0 )) && unset 'out[-1]' || out+=("..") ;;
+                *) out+=("$comp") ;;
+            esac
+        done
+        printf '%s\n' "${out[@]}"
+    }
+    local _b_norm _t_norm
+    _b_norm="$(_cli_norm_parts "${b_raw[@]}")"
+    _t_norm="$(_cli_norm_parts "${t_raw[@]}")"
+    mapfile -t b_parts <<< "$_b_norm"
+    mapfile -t t_parts <<< "$_t_norm"
+    [[ -z "${b_parts[0]:-}" ]] && b_parts=()
+    [[ -z "${t_parts[0]:-}" ]] && t_parts=()
+    # 去掉公共前缀
+    local i=0 max=${#b_parts[@]}
+    (( ${#t_parts[@]} < max )) && max=${#t_parts[@]}
+    while (( i < max )) && [[ "${b_parts[$i]}" == "${t_parts[$i]}" ]]; do i=$((i+1)); done
+    local out="" j
+    for (( j=i; j<${#b_parts[@]}; j++ )); do out+="../"; done
+    for (( j=i; j<${#t_parts[@]}; j++ )); do out+="${t_parts[$j]}/"; done
+    out="${out%/}"
+    printf '%s' "${out:-.}"
+}
+
 _bundler_get_abs_path() {
     local target_path="$1"
     local base_dir="$2" # This should already be an absolute physical path
@@ -1527,7 +1566,13 @@ EOF
 
     if [[ -n "$main_script_path" ]]; then
         local relative_path_from_main
-        relative_path_from_main="$(realpath --relative-to="$(dirname "$main_script_path")" "$command_file")"
+        # 双端绝对化后计算相对路径（BSD/GNU 通吃，不依赖 realpath --relative-to）
+        local _cwd; _cwd="$(pwd -P 2>/dev/null || pwd)"
+        local _main_abs _cmd_abs
+        _main_abs="$(_bundler_get_abs_path "$main_script_path" "$_cwd")"
+        _cmd_abs="$(_bundler_get_abs_path "$command_file" "$_cwd")"
+        local _main_dir="${_main_abs%/*}"; [[ "$_main_dir" == "$_main_abs" ]] && _main_dir="."
+        relative_path_from_main="$(_cli_relpath "$_main_dir" "$_cmd_abs")"
         local source_line="source \"\$(dirname \"\$0\")/${relative_path_from_main}\""
 
         # Check if the source line exists, ignoring lines that are comments
