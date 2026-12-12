@@ -300,6 +300,17 @@ assert_contains "$OUT" "Executing command: p1" "生成后可运行（相对）"
 run OUT bash -c "cd '$P2' && ./app.sh p2"
 assert_contains "$OUT" "Executing command: p2" "生成后可运行（绝对）"
 
+
+# ============ 18. 颜色转义不得以字面量泄漏 ============
+begin "颜色转义"
+run OUT bash -c "cd '$P' && ./app.sh greet --help"
+assert_not_contains "$OUT" '033[' "帮助输出不含字面量 033[（ANSI-C 引用回归）"
+assert_contains "$OUT" $'\033[' "彩色模式输出真实 ESC 序列"
+run OUT bash -c "cd '$P' && NO_COLOR=1 ./app.sh greet --help"
+assert_not_contains "$OUT" $'\033[' "NO_COLOR 下无任何 ESC"
+run OUT bash -c "cd '$P' && ./app.sh --help"
+assert_not_contains "$OUT" '033[' "根帮助同样无字面量泄漏"
+
 # ============ 汇总 ============
 TOTAL=$((PASS + FAIL))
 echo

@@ -31,15 +31,15 @@ CLI_CURRENT_COMMAND=""        # Tracks the currently executing command path
 CLI_TOOL_NAME="$(basename "$0")" # The name of the main CLI script
 
 # ANSI escape codes for coloring output
-CLI_COLOR_RESET='\033[0m'
+CLI_COLOR_RESET=$'\033[0m'
 
-CLI_COLOR_RED='\033[0;31m'
-CLI_COLOR_GREEN='\033[0;32m'
-CLI_COLOR_YELLOW='\033[0;33m'
+CLI_COLOR_RED=$'\033[0;31m'
+CLI_COLOR_GREEN=$'\033[0;32m'
+CLI_COLOR_YELLOW=$'\033[0;33m'
 # shellcheck disable=SC2034  # 调色板: 供使用者自定义输出着色
-CLI_COLOR_BLUE='\033[0;34m'
-CLI_COLOR_CYAN='\033[0;36m'
-CLI_COLOR_BOLD='\033[1m'
+CLI_COLOR_BLUE=$'\033[0;34m'
+CLI_COLOR_CYAN=$'\033[0;36m'
+CLI_COLOR_BOLD=$'\033[1m'
 # 遵循 https://no-color.org ：设置了 NO_COLOR（非空）或 CLI_PLAIN=1 时禁用颜色
 if [[ -n "${NO_COLOR:-}" || "${CLI_PLAIN:-0}" == "1" ]]; then
     CLI_COLOR_RESET=''; CLI_COLOR_RED=''; CLI_COLOR_GREEN=''
