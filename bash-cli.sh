@@ -73,16 +73,18 @@ _cli_log() { # <级别> <消息...>  输出到 stderr
 # ── i18n（内置中英词表；CLI_LANG 或 LANG 决定，缺省中文）──
 declare -A _CLI_I18N=()
 _cli_i18n_init() {
-    local lang="${CLI_LANG:-${LANG%%.*}}"
+    # 语言判定：CLI_LANG 优先；C/POSIX/空 → 英文（国际化默认）；zh* → 中文
+    local lang="${CLI_LANG:-${LC_ALL:-${LANG:-}}}"
+    lang="${lang%%.*}"
     case "$lang" in
-        en*) _CLI_I18N=([usage]="USAGE:" [description]="DESCRIPTION:" \
-                       [available_commands]="AVAILABLE COMMANDS:" [flags]="FLAGS:" \
-                       [command_options]="COMMAND SPECIFIC OPTIONS:" [no_flags]="  No flags available for this command." \
-                       [required]="(required)" [examples]="EXAMPLES:") ;;
-        *)   _CLI_I18N=([usage]="用法:" [description]="描述:" \
+        zh*) _CLI_I18N=([usage]="用法:" [description]="描述:" \
                        [available_commands]="可用命令:" [flags]="参数:" \
                        [command_options]="命令专属选项:" [no_flags]="  该命令无参数。" \
                        [required]="(必填)" [examples]="示例:") ;;
+        *)   _CLI_I18N=([usage]="USAGE:" [description]="DESCRIPTION:" \
+                       [available_commands]="AVAILABLE COMMANDS:" [flags]="FLAGS:" \
+                       [command_options]="COMMAND SPECIFIC OPTIONS:" [no_flags]="  No flags available for this command." \
+                       [required]="(required)" [examples]="EXAMPLES:") ;;
     esac
 }
 _cli_t() { local k="$1"; printf '%s' "${_CLI_I18N[$k]:-$1}"; }

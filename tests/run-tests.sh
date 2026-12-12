@@ -5,6 +5,7 @@
 # 退出码: 0 = 全过; 非0 = 有失败
 # ============================================================
 set -uo pipefail
+export CLI_LANG=en   # 测试断言固定英文，避免 locale 差异
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 FRAMEWORK="$ROOT_DIR/bash-cli.sh"
@@ -233,14 +234,9 @@ cli_fail_func() { return 3; }
 cli_register_command "fail" "cli_fail_func" "失败" "长描述" "app.sh fail"
 EOF
 # 保持 source 在 cli_run 之前
-python3 - "$P/app.sh" <<'PY'
-import sys
-p=sys.argv[1]; s=open(p).read()
-line='source "$(dirname "$0")/commands/fail.sh"\n'
-if 'commands/fail.sh' not in s:
-    s=s.replace('cli_run "$@"', line+'cli_run "$@"',1)
-open(p,'w').write(s)
-PY
+# 纯 bash/awk 实现，避免依赖 python3（alpine 等精简环境）
+awk 'BEGIN{done=0} /cli_run "\$@"/ && !done {print "source \"$(dirname \"$0\")/commands/fail.sh\""; done=1} {print}' \
+    "$P/app.sh" > "$P/app.sh.tmp" && mv "$P/app.sh.tmp" "$P/app.sh"
 run OUT bash -c "cd '$P' && ./app.sh fail"
 assert_rc 3 "$RUN_RC" "命令函数 return 3 → 进程 rc3"
 
