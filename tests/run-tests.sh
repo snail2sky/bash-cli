@@ -367,7 +367,9 @@ assert_contains "$(echo "$OUT" | strip_ansi)" "parent command missing" "并标�
 
 begin "upgrade 刷新项目框架"
 P5=$(fixture t5)
-sed -i 's/CLI_BASH_CLI_VERSION="[^"]*"/CLI_BASH_CLI_VERSION="0.0.9"/' "$P5/bash-cli.sh"
+# 可移植改写（BSD/GNU 通吃）：awk 重写后恢复可执行位
+awk '{ gsub(/CLI_BASH_CLI_VERSION="[^"]*"/, "CLI_BASH_CLI_VERSION=\"0.0.9\""); print }' \
+    "$P5/bash-cli.sh" > "$P5/bash-cli.sh.tmp" && mv "$P5/bash-cli.sh.tmp" "$P5/bash-cli.sh" && chmod 755 "$P5/bash-cli.sh"
 run OUT bash -c "cd '$P5' && ./bash-cli.sh --version"
 assert_contains "$OUT" "0.0.9" "升级前为旧版本"
 run OUT bash -c "cd '$P5' && bash '$FRAMEWORK' upgrade app.sh"
