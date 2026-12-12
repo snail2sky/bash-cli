@@ -60,6 +60,9 @@ fi
 # Include the bash-cli.sh framework
 source "\$(dirname "\$0")/bash-cli.sh"
 
+# 本 CLI 的版本号（--version 会打印；按需修改）
+CLI_TOOL_VERSION="0.1.0"
+
 # Register global flags (e.g., verbose)
 cli_register_global_flag \\
     "verbose" \\
@@ -292,6 +295,12 @@ if [[ "$(basename "$0")" == "bash-cli.sh" ]]; then
         exit 0
     fi
 
+    # --version / -V / version：打印 bash-cli.sh 自身版本
+    if [[ "$command" == "--version" || "$command" == "-V" || "$command" == "version" ]]; then
+        printf 'bash-cli.sh %s\n' "$CLI_BASH_CLI_VERSION"
+        exit 0
+    fi
+
     case "$command" in
         init)
             _cli_generator_init "$@"
@@ -325,6 +334,7 @@ cli_register_global_flag \
     "false"
 
 # 全局可观测性 flags（-v/--verbose、-q/--quiet、--trace）
+cli_register_global_flag "version" "V" "false" "Print version and exit." "bool" "false"
 cli_register_global_flag "verbose" "v" "false" "Verbose output (stderr)." "bool" "false"
 cli_register_global_flag "quiet"   "q" "false" "Suppress non-error output." "bool" "false"
 cli_register_global_flag "trace"   ""  "false" "Enable shell trace (set -x, stderr)." "bool" "false"

@@ -11,6 +11,11 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - name: 校验 tag 与 VERSION 一致
+        run: |
+          VER="$(cat VERSION)"
+          [[ "v${VER}" == "${GITHUB_REF_NAME}" ]] || { echo "::error::tag ${GITHUB_REF_NAME} 与 VERSION ${VER} 不一致"; exit 1; }
+
       - name: 构建单文件产物
         run: |
           bash build.sh

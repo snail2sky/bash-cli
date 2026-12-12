@@ -311,6 +311,19 @@ assert_not_contains "$OUT" $'\033[' "NO_COLOR 下无任何 ESC"
 run OUT bash -c "cd '$P' && ./app.sh --help"
 assert_not_contains "$OUT" '033[' "根帮助同样无字面量泄漏"
 
+
+# ============ 19. 版本号 ============
+begin "版本号"
+run OUT bash "$FRAMEWORK" --version
+assert_rc 0 "$RUN_RC" "bash-cli.sh --version rc0"
+assert_contains "$OUT" "bash-cli.sh " "输出工具名与版本"
+run OUT bash "$FRAMEWORK" -V
+assert_contains "$OUT" "bash-cli.sh " "-V 短形式"
+run OUT bash -c "cd '$P' && ./app.sh --version"
+assert_contains "$OUT" "app.sh 0.1.0 (bash-cli " "生成项目 --version 含自身版本与框架版本"
+run OUT bash -c "cd '$P' && ./app.sh -V"
+assert_contains "$OUT" "app.sh 0.1.0" "生成项目 -V"
+
 # ============ 汇总 ============
 TOTAL=$((PASS + FAIL))
 echo

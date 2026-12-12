@@ -20,3 +20,5 @@ FLAGS:
       (default: disabled)
       -v, --verbose         Enable verbose output.
       (default: disabled)
+      -V, --version         Print version and exit.
+      (default: disabled)

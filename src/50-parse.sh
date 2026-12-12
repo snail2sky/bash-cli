@@ -59,6 +59,15 @@ cli_reset() {
 _cli_parse_args() {
     local cmd_args=("$@")
 
+    # --version / -V：打印版本并退出（生成的项目同样可用）
+    local _varg
+    for _varg in "${cmd_args[@]}"; do
+        case "$_varg" in
+            --version|-V) _cli_print_version; exit "$CLI_EX_OK" ;;
+            --) break ;;
+        esac
+    done
+
     # Fix: 支持 `cli help <command>` 习惯用法（等价于 `cli <command> --help`）
     if [[ "${cmd_args[0]:-}" == "help" ]]; then
         local help_target="${cmd_args[1]:-root}"

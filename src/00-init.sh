@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# bash-cli.sh (v1.2.0)
+# bash-cli.sh — 版本由 build.sh 从仓库根 VERSION 文件注入（勿手改下一行）
+CLI_BASH_CLI_VERSION="__BASH_CLI_VERSION__"
 # A robust, modular, and easy-to-use Bash Command Line Interface (CLI) framework (Bash 4.x+ required).
 
 if [[ -z "${BASH_VERSINFO[0]:-}" || "${BASH_VERSINFO[0]}" -lt 4 ]]; then
@@ -29,6 +30,18 @@ declare -A CLI_PARSED_FLAGS   # Stores parsed flag values during runtime: [flag_
 CLI_POSITIONAL_ARGS=()        # Stores positional arguments during runtime
 CLI_CURRENT_COMMAND=""        # Tracks the currently executing command path
 CLI_TOOL_NAME="$(basename "$0")" # The name of the main CLI script
+# 生成的项目可在自己的主脚本里设置 CLI_TOOL_VERSION（缺省空）
+CLI_TOOL_VERSION="${CLI_TOOL_VERSION:-}"
+
+# 打印版本：<tool> <tool_version> (bash-cli <framework_version>)
+_cli_print_version() {
+    if [[ -n "$CLI_TOOL_VERSION" ]]; then
+        printf '%s %s (bash-cli %s)\n' "$CLI_TOOL_NAME" "$CLI_TOOL_VERSION" "$CLI_BASH_CLI_VERSION"
+    else
+        printf '%s %s\n' "$CLI_TOOL_NAME" "$CLI_BASH_CLI_VERSION"
+    fi
+}
+
 
 # ANSI escape codes for coloring output
 CLI_COLOR_RESET=$'\033[0m'

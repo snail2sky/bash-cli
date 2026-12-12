@@ -320,6 +320,16 @@ GOLDEN_UPDATE=1 bash tests/run-tests.sh   # 帮助文本变更后更新快照
 git tag v1.2.0 && git push --tags          # 触发 Release（产物+sha256+tar.gz）
 ```
 
+
+### 版本号
+```bash
+bash-cli.sh --version        # → bash-cli.sh 1.2.1
+bash-cli.sh -V               # 同上
+# 生成的项目（主脚本里设 CLI_TOOL_VERSION="0.1.0"）
+mycli.sh --version           # → mycli.sh 0.1.0 (bash-cli 1.2.1)
+```
+版本来源是仓库根 `VERSION` 文件，由 `build.sh` 注入产物；发布时 CI 校验 `tag == VERSION`。
+
 ### 退出码契约
 | 码 | 含义 |
 |---|---|

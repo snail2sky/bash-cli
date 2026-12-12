@@ -1,5 +1,18 @@
 # Changelog
 
+## v1.2.1 (2026-12)
+### 修复
+- **帮助输出泄漏字面量 `\033[0;36m`**：修 SC2059 时把颜色变量移入 `printf` 参数，而 `printf` 不解释参数中的转义。
+  改为 **ANSI-C 引用**（颜色变量存真实 ESC 字节），`echo -e`/`printf '%s'` 两条路径均正确；新增 4 条回归断言。
+
+### 新增
+- **版本号机制**：`VERSION` 文件 → `build.sh` 注入 `CLI_BASH_CLI_VERSION`（产物可复现）。
+- `bash-cli.sh --version` / `-V` / `version` 打印自身版本；生成器帮助顶部显示版本。
+- 生成的项目支持自报版本：主脚本内 `CLI_TOOL_VERSION="0.1.0"` → `mycli --version` 输出
+  `mycli.sh 0.1.0 (bash-cli 1.2.1)`；全局 `-V/--version` 出现在每个命令的 FLAGS 中。
+- bundler 产物头部写入框架版本与时间戳。
+- Release 流程校验 `tag == VERSION`，防止版本漂移。
+
 ## v1.2.0 (2026-12) — 企业级工程化
 ### 架构
 - **源码模块化 + 构建拼接**：`src/*.sh` → `./build.sh` → `bash-cli.sh`（单文件分发产物，逐字节等价）。
