@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # bash-cli.sh — 版本由 build.sh 从仓库根 VERSION 文件注入（勿手改下一行）
-CLI_BASH_CLI_VERSION="1.2.3"
+CLI_BASH_CLI_VERSION="1.2.4"
 # A robust, modular, and easy-to-use Bash Command Line Interface (CLI) framework (Bash 4.x+ required).
 
 if [[ -z "${BASH_VERSINFO[0]:-}" || "${BASH_VERSINFO[0]}" -lt 4 ]]; then

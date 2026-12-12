@@ -1,5 +1,9 @@
 # Changelog
 
+## v1.2.4 (2026-12)
+### 修复
+- CI：`upgrade` 测试改为用框架绝对路径调用（此前假定 `bash-cli.sh` 在 PATH，CI 环境不存在）。
+
 ## v1.2.3 (2026-12)
 ### 新增
 - **`bash-cli.sh upgrade [main-script]`**：刷新**已存在项目**里的框架副本（旧副本自动备份为

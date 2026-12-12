@@ -370,7 +370,7 @@ P5=$(fixture t5)
 sed -i 's/CLI_BASH_CLI_VERSION="[^"]*"/CLI_BASH_CLI_VERSION="0.0.9"/' "$P5/bash-cli.sh"
 run OUT bash -c "cd '$P5' && ./bash-cli.sh --version"
 assert_contains "$OUT" "0.0.9" "升级前为旧版本"
-run OUT bash -c "cd '$P5' && bash-cli.sh upgrade app.sh"
+run OUT bash -c "cd '$P5' && bash '$FRAMEWORK' upgrade app.sh"
 assert_rc 0 "$RUN_RC" "upgrade rc0"
 run OUT bash -c "cd '$P5' && ./bash-cli.sh --version"
 assert_contains "$OUT" "bash-cli.sh " "升级后版本可用"
