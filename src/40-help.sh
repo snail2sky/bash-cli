@@ -98,6 +98,25 @@ cli_display_help() {
         echo ""
     fi
 
+    # 兜底：父命令缺失的子命令也要列出来（否则永远"隐身"）
+    if [[ "$cmd_path" == "root" ]]; then
+        local _orphan _orphan_parent _orphan_list=()
+        for _orphan in "${!CLI_COMMANDS[@]}"; do
+            [[ "$_orphan" == "root" || "$_orphan" != *.* ]] && continue
+            _orphan_parent="${_orphan%.*}"
+            [[ -v CLI_COMMANDS["$_orphan_parent"] ]] && continue
+            _orphan_list+=("$_orphan")
+        done
+        if (( ${#_orphan_list[@]} > 0 )); then
+            [[ ${#sub_commands[@]} -eq 0 ]] && echo -e "${CLI_COLOR_BOLD}$(_cli_t available_commands)${CLI_COLOR_RESET}"
+            mapfile -t _orphan_list < <(printf '%s\n' "${_orphan_list[@]}" | sort)
+            for _orphan in "${_orphan_list[@]}"; do
+                printf "  %-20s %s %s\n" "$_orphan" "${CLI_COMMAND_DESCRIPTIONS["$_orphan"]}" "($(_cli_t orphan_hint))"
+            done
+            echo ""
+        fi
+    fi
+
     # Flags
     echo -e "${CLI_COLOR_BOLD}$(_cli_t flags)${CLI_COLOR_RESET}"
     local all_flag_keys=() # To store command_path_flag_name keys for sorting

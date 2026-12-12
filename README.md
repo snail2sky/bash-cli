@@ -332,6 +332,15 @@ bash-cli.sh init mycli.sh    # 会自动把框架拷到项目目录（项目自�
 > 注意：文件名必须是 `bash-cli.sh`（生成器模式按 basename 判定）。
 > `init` 会把当前框架复制到项目里，因此生成的项目不依赖 PATH 里的那份。
 
+
+### 升级项目内的框架（重要）
+`init` 会把框架**拷贝**到项目目录，因此工具升级后老项目仍带旧框架。用 `upgrade` 刷新：
+
+```bash
+bash-cli.sh upgrade mycli.sh      # 自动备份为 bash-cli.sh.bak.<时间戳>
+# 旧版本: 1.2.2 → 已升级框架: ./bash-cli.sh → v1.2.3
+```
+
 ### 版本号
 ```bash
 bash-cli.sh --version        # → bash-cli.sh 1.2.1

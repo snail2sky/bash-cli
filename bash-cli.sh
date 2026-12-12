@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # bash-cli.sh — 版本由 build.sh 从仓库根 VERSION 文件注入（勿手改下一行）
-CLI_BASH_CLI_VERSION="1.2.2"
+CLI_BASH_CLI_VERSION="1.2.3"
 # A robust, modular, and easy-to-use Bash Command Line Interface (CLI) framework (Bash 4.x+ required).
 
 if [[ -z "${BASH_VERSINFO[0]:-}" || "${BASH_VERSINFO[0]}" -lt 4 ]]; then
@@ -93,11 +93,11 @@ _cli_i18n_init() {
         zh*) _CLI_I18N=([usage]="用法:" [description]="描述:" \
                        [available_commands]="可用命令:" [flags]="参数:" \
                        [command_options]="命令专属选项:" [no_flags]="  该命令无参数。" \
-                       [required]="(必填)" [examples]="示例:") ;;
+                       [required]="(必填)" [examples]="示例:" [orphan_hint]="父命令缺失") ;;
         *)   _CLI_I18N=([usage]="USAGE:" [description]="DESCRIPTION:" \
                        [available_commands]="AVAILABLE COMMANDS:" [flags]="FLAGS:" \
                        [command_options]="COMMAND SPECIFIC OPTIONS:" [no_flags]="  No flags available for this command." \
-                       [required]="(required)" [examples]="EXAMPLES:") ;;
+                       [required]="(required)" [examples]="EXAMPLES:" [orphan_hint]="parent command missing") ;;
     esac
 }
 _cli_t() { local k="$1"; printf '%s' "${_CLI_I18N[$k]:-$1}"; }
@@ -507,6 +507,25 @@ cli_display_help() {
             printf "  %-20s %s\n" "$display_name" "$sub_cmd_short_desc"
         done
         echo ""
+    fi
+
+    # 兜底：父命令缺失的子命令也要列出来（否则永远"隐身"）
+    if [[ "$cmd_path" == "root" ]]; then
+        local _orphan _orphan_parent _orphan_list=()
+        for _orphan in "${!CLI_COMMANDS[@]}"; do
+            [[ "$_orphan" == "root" || "$_orphan" != *.* ]] && continue
+            _orphan_parent="${_orphan%.*}"
+            [[ -v CLI_COMMANDS["$_orphan_parent"] ]] && continue
+            _orphan_list+=("$_orphan")
+        done
+        if (( ${#_orphan_list[@]} > 0 )); then
+            [[ ${#sub_commands[@]} -eq 0 ]] && echo -e "${CLI_COLOR_BOLD}$(_cli_t available_commands)${CLI_COLOR_RESET}"
+            mapfile -t _orphan_list < <(printf '%s\n' "${_orphan_list[@]}" | sort)
+            for _orphan in "${_orphan_list[@]}"; do
+                printf "  %-20s %s %s\n" "$_orphan" "${CLI_COMMAND_DESCRIPTIONS["$_orphan"]}" "($(_cli_t orphan_hint))"
+            done
+            echo ""
+        fi
     fi
 
     # Flags
@@ -1089,6 +1108,7 @@ _cli_generator_display_help() {
     printf "  %-20s %s\n" "init <main_script_name>" "Initializes a new Bash CLI project."
     printf "  %-20s %s\n" "add <command_path>" "Generates a new command boilerplate."
     printf "  %-25s %s\n" "bundle <main_script_name>" "The path to your main CLI script (e.g., './mycli.sh')."
+    printf "  %-25s %s\n" "upgrade [main-script]" "Refresh the framework copy inside an existing project."
     echo ""
     echo -e "${CLI_COLOR_BOLD}$(_cli_t flags)${CLI_COLOR_RESET}"
     printf "  %-25s %s\n" "    -h, --help" "Show help for generator command."
@@ -1682,6 +1702,41 @@ EOF
     fi
 }
 
+
+# 升级项目内的框架副本：bash-cli.sh upgrade [main-script]
+# - 定位项目目录里的 bash-cli.sh（或按 main-script 所在目录）
+# - 备份旧副本 → 写入当前版本 → chmod 755
+_cli_generator_upgrade() {
+    local target="${1:-}"
+    local proj_dir="."
+    if [[ -n "$target" ]]; then
+        if [[ ! -f "$target" ]]; then
+            _bundler_log_error "找不到主脚本: $target"
+            return 1
+        fi
+        proj_dir="${target%/*}"; [[ "$proj_dir" == "$target" ]] && proj_dir="."
+    fi
+    local dst="${proj_dir%/}/bash-cli.sh"
+    local src="${BASH_SOURCE[0]}"
+    if [[ ! -f "$dst" ]]; then
+        echo -e "${CLI_COLOR_YELLOW}未发现项目内框架副本（${dst}），将直接创建${CLI_COLOR_RESET}"
+    else
+        local old_ver="unknown"
+        old_ver="$(grep -oE 'CLI_BASH_CLI_VERSION="[^"]*"' "$dst" 2>/dev/null | head -1 | cut -d'"' -f2)"
+        local bak
+        bak="${dst}.bak.$(date +%Y%m%d%H%M%S)"
+        cp -f "$dst" "$bak" && echo -e "${CLI_COLOR_GREEN}备份旧框架: ${bak}${CLI_COLOR_RESET}"
+        echo "  旧版本: ${old_ver:-unknown}"
+    fi
+    if ! cp -f "$src" "$dst"; then
+        _bundler_log_error "写入失败: $dst"
+        return 1
+    fi
+    chmod 755 "$dst"
+    echo -e "${CLI_COLOR_GREEN}已升级框架: ${dst} → v${CLI_BASH_CLI_VERSION}${CLI_COLOR_RESET}"
+    echo "  提示：如命令行为有变化，可运行 '${dst} add <cmd>' 或查看 CHANGELOG。"
+}
+
 # --- Main Logic for bash-cli.sh itself ---
 
 # If bash-cli.sh is executed directly, it acts as the code generator.
@@ -1712,6 +1767,9 @@ if [[ "$(basename "$0")" == "bash-cli.sh" ]]; then
             ;;
         add)
             _cli_generator_add "$@"
+            ;;
+        upgrade)
+            _cli_generator_upgrade "$@"
             ;;
         bundle)
             _cli_generator_bundle "$@"

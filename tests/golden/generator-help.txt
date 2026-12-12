@@ -1,5 +1,5 @@
 Usage: bash-cli.sh <command> [options]
-       v1.2.2
+       v1.2.3
 
 DESCRIPTION:
   A command-line tool for generating Bash CLI projects and commands.
@@ -8,6 +8,7 @@ AVAILABLE COMMANDS:
   init <main_script_name> Initializes a new Bash CLI project.
   add <command_path>   Generates a new command boilerplate.
   bundle <main_script_name> The path to your main CLI script (e.g., './mycli.sh').
+  upgrade [main-script]     Refresh the framework copy inside an existing project.
 
 FLAGS:
       -h, --help            Show help for generator command.

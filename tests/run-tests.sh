@@ -353,6 +353,32 @@ assert_contains "$(echo "$OUT" | strip_ansi)" "add" "user --help 列出子命令
 run OUT bash -c "cd '$P3' && ./app.sh user.add"
 assert_contains "$OUT" "Executing command: user.add" "子命令可直接执行"
 
+
+# ============ 22. 孤儿子命令可见性 + upgrade ============
+begin "孤儿命令可见性"
+P4=$(fixture t4)
+# 制造孤儿：删父命令文件与其 source 行
+rm -f "$P4/commands/user.sh"
+grep -v 'commands/user\.sh' "$P4/app.sh" > "$P4/app.tmp" && mv "$P4/app.tmp" "$P4/app.sh"
+chmod +x "$P4/app.sh"
+run OUT bash -c "cd '$P4' && ./app.sh --help"
+assert_contains "$(echo "$OUT" | strip_ansi)" "user.add" "父命令缺失时子命令仍可见"
+assert_contains "$(echo "$OUT" | strip_ansi)" "parent command missing" "并标注父命令缺失"
+
+begin "upgrade 刷新项目框架"
+P5=$(fixture t5)
+sed -i 's/CLI_BASH_CLI_VERSION="[^"]*"/CLI_BASH_CLI_VERSION="0.0.9"/' "$P5/bash-cli.sh"
+run OUT bash -c "cd '$P5' && ./bash-cli.sh --version"
+assert_contains "$OUT" "0.0.9" "升级前为旧版本"
+run OUT bash -c "cd '$P5' && bash-cli.sh upgrade app.sh"
+assert_rc 0 "$RUN_RC" "upgrade rc0"
+run OUT bash -c "cd '$P5' && ./bash-cli.sh --version"
+assert_contains "$OUT" "bash-cli.sh " "升级后版本可用"
+assert_not_contains "$OUT" "0.0.9" "旧版本号已被替换"
+ls "$P5"/bash-cli.sh.bak.* >/dev/null 2>&1 && ok || nok "旧框架已备份"
+run OUT bash -c "cd '$P5' && ./app.sh greet --name x"
+assert_contains "$OUT" "name=[x]" "升级后项目功能正常"
+
 # ============ 汇总 ============
 TOTAL=$((PASS + FAIL))
 echo

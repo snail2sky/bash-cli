@@ -329,6 +329,41 @@ EOF
     fi
 }
 
+
+# 升级项目内的框架副本：bash-cli.sh upgrade [main-script]
+# - 定位项目目录里的 bash-cli.sh（或按 main-script 所在目录）
+# - 备份旧副本 → 写入当前版本 → chmod 755
+_cli_generator_upgrade() {
+    local target="${1:-}"
+    local proj_dir="."
+    if [[ -n "$target" ]]; then
+        if [[ ! -f "$target" ]]; then
+            _bundler_log_error "找不到主脚本: $target"
+            return 1
+        fi
+        proj_dir="${target%/*}"; [[ "$proj_dir" == "$target" ]] && proj_dir="."
+    fi
+    local dst="${proj_dir%/}/bash-cli.sh"
+    local src="${BASH_SOURCE[0]}"
+    if [[ ! -f "$dst" ]]; then
+        echo -e "${CLI_COLOR_YELLOW}未发现项目内框架副本（${dst}），将直接创建${CLI_COLOR_RESET}"
+    else
+        local old_ver="unknown"
+        old_ver="$(grep -oE 'CLI_BASH_CLI_VERSION="[^"]*"' "$dst" 2>/dev/null | head -1 | cut -d'"' -f2)"
+        local bak
+        bak="${dst}.bak.$(date +%Y%m%d%H%M%S)"
+        cp -f "$dst" "$bak" && echo -e "${CLI_COLOR_GREEN}备份旧框架: ${bak}${CLI_COLOR_RESET}"
+        echo "  旧版本: ${old_ver:-unknown}"
+    fi
+    if ! cp -f "$src" "$dst"; then
+        _bundler_log_error "写入失败: $dst"
+        return 1
+    fi
+    chmod 755 "$dst"
+    echo -e "${CLI_COLOR_GREEN}已升级框架: ${dst} → v${CLI_BASH_CLI_VERSION}${CLI_COLOR_RESET}"
+    echo "  提示：如命令行为有变化，可运行 '${dst} add <cmd>' 或查看 CHANGELOG。"
+}
+
 # --- Main Logic for bash-cli.sh itself ---
 
 # If bash-cli.sh is executed directly, it acts as the code generator.
@@ -359,6 +394,9 @@ if [[ "$(basename "$0")" == "bash-cli.sh" ]]; then
             ;;
         add)
             _cli_generator_add "$@"
+            ;;
+        upgrade)
+            _cli_generator_upgrade "$@"
             ;;
         bundle)
             _cli_generator_bundle "$@"
