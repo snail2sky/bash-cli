@@ -339,6 +339,20 @@ assert_contains "$OUT" "pcli.sh 0.1.0 (bash-cli " "PATH 生成的项目可运行
 run OUT bash -c "cd '$PROJ' && ./pcli.sh --help"
 assert_contains "$(echo "$OUT" | strip_ansi)" "USAGE" "PATH 生成的项目帮助正常"
 
+
+# ============ 21. 只加子命令时父命令自动补建（子命令不能"隐身"）============
+begin "子命令可见性"
+P3=$(fixture t3); rm -f "$P3"/commands/user.sh "$P3"/commands/user.add.sh
+bash -c "cd '$P3' && ./bash-cli.sh add user.add --main-script app.sh" >/dev/null 2>&1
+[[ -f "$P3/commands/user.sh" ]] && ok || nok "自动创建父命令文件 commands/user.sh"
+grep -E '^source ' "$P3/app.sh" | grep -qF 'commands/user.sh' && ok || nok "父命令 source 行已插入（不被示例注释干扰）"
+run OUT bash -c "cd '$P3' && ./app.sh --help"
+assert_contains "$(echo "$OUT" | strip_ansi)" "user" "根帮助列出父命令 user"
+run OUT bash -c "cd '$P3' && ./app.sh user --help"
+assert_contains "$(echo "$OUT" | strip_ansi)" "add" "user --help 列出子命令 add"
+run OUT bash -c "cd '$P3' && ./app.sh user.add"
+assert_contains "$OUT" "Executing command: user.add" "子命令可直接执行"
+
 # ============ 汇总 ============
 TOTAL=$((PASS + FAIL))
 echo

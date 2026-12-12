@@ -210,6 +210,43 @@ _cli_generator_add() {
         fi
     fi
 
+    # 自动补建缺失的父命令（如 add user.add 时自动建 user），否则子命令在帮助里会"隐身"
+    local _parent="$command_path"
+    while [[ "$_parent" == *.* ]]; do
+        _parent="${_parent%.*}"
+        local _parent_file="${commands_dir}/${_parent}.sh"
+        if [[ ! -f "$_parent_file" ]]; then
+            local _pf_func="cli_${_parent//./_}_func"
+            mkdir -p "$commands_dir"
+            cat << EOF > "$_parent_file"
+#!/usr/bin/env bash
+
+# 父命令 '${_parent}'（由 bash-cli.sh add 自动创建；仅展示其子命令帮助）
+${_pf_func}() {
+    cli_display_help "${_parent}"
+}
+
+cli_register_command \\
+    "${_parent}" \\
+    "${_pf_func}" \\
+    "父命令 ${_parent}（含子命令）" \\
+    "由 add 自动创建的父命令占位：直接运行会显示其子命令帮助。" \\
+    "\${CLI_TOOL_NAME} ${_parent}"
+EOF
+            chmod +x "$_parent_file"
+            echo -e "${CLI_COLOR_YELLOW}Auto-created parent command: ${_parent} (${_parent_file})${CLI_COLOR_RESET}"
+            # 把父命令的 source 行插到主脚本（复用 add 的插入逻辑：直接追加在其后由构建顺序保证）
+            if [[ -n "$main_script_path" ]] && [[ -f "$main_script_path" ]]; then
+                local _pl="source \"\$(dirname \"\$0\")/${_parent_file}\""
+                # 只看真正的 source 行（模板里的 "# Example: source ..." 注释不算）
+                if ! grep -E '^source ' "$main_script_path" 2>/dev/null | grep -qF "${_parent_file}"; then
+                    awk -v line="$_pl" 'BEGIN{done=0} /cli_run "\$@"/ && !done {print line; done=1} {print}' \
+                        "$main_script_path" > "${main_script_path}.tmp" && mv "${main_script_path}.tmp" "$main_script_path"
+                fi
+            fi
+        fi
+    done
+
     # For user.add, the file will be commands/user.add.sh, no subdirectories
     local command_file="${commands_dir}/${command_path}.sh"
     mkdir -p "$(dirname "$command_file")" # Ensures 'commands/' exists
