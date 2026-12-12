@@ -1,0 +1,46 @@
+name: CI
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 语法检查
+        run: |
+          bash -n bash-cli.sh
+          bash -n tests/run-tests.sh
+
+      - name: shellcheck（错误级：阻塞）
+        run: shellcheck --severity=error bash-cli.sh tests/run-tests.sh
+
+      - name: shellcheck（警告级：仅提示）
+        continue-on-error: true
+        run: shellcheck -S warning bash-cli.sh tests/run-tests.sh
+
+      - name: 测试套件
+        run: bash tests/run-tests.sh
+
+  bundle-smoke:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: 最小端到端（init/add/bundle/run）
+        run: |
+          d=$(mktemp -d); cd "$d"
+          cp "$GITHUB_WORKSPACE/bash-cli.sh" .; chmod +x bash-cli.sh
+          ./bash-cli.sh init app.sh
+          ./bash-cli.sh add hello --main-script app.sh
+          cat > commands/hello.sh <<'SH'
+          #!/bin/bash
+          cli_hello_func() { echo "hi $(cli_get_flag name)"; }
+          cli_register_command "hello" "cli_hello_func" "say hi" "" "app.sh hello"
+          cli_register_flag "hello" "name" "n" "" "name" "string" "true"
+          SH
+          ./bash-cli.sh bundle app.sh
+          out=$(./app-bundled.sh hello --name world)
+          echo "$out" | grep -q "hi world" && echo "bundle OK" || { echo "bundle FAILED: $out"; exit 1; }

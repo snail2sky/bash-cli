@@ -1,0 +1,265 @@
+#!/usr/bin/env bash
+# ============================================================
+# bash-cli 测试套件（自包含，零外部依赖）
+# 运行: bash tests/run-tests.sh        或  ./tests/run-tests.sh
+# 退出码: 0 = 全过; 非0 = 有失败
+# ============================================================
+set -uo pipefail
+
+ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+FRAMEWORK="$ROOT_DIR/bash-cli.sh"
+WORK="$(mktemp -d "${TMPDIR:-/tmp}/bash-cli-tests.XXXXXX")"
+trap 'rm -rf "$WORK"' EXIT
+
+PASS=0
+FAIL=0
+CURRENT=""
+FAILED_CASES=()
+
+# ---------- 断言原语 ----------
+begin() { CURRENT="$1"; }
+
+ok() { PASS=$((PASS + 1)); }
+
+nok() {
+    FAIL=$((FAIL + 1))
+    FAILED_CASES+=("$CURRENT :: $1")
+    printf '  \033[31m✗\033[0m %s\n' "$1"
+}
+
+assert_eq() { # <期望> <实际> <说明>
+    if [[ "$1" == "$2" ]]; then ok; else nok "$3 (期望=[$1] 实际=[$2])"; fi
+}
+
+assert_rc() { # <期望rc> <实际rc> <说明>
+    if [[ "$1" -eq "$2" ]]; then ok; else nok "$3 (期望rc=$1 实际rc=$2)"; fi
+}
+
+assert_contains() { # <haystack> <needle> <说明>
+    if [[ "$1" == *"$2"* ]]; then ok; else nok "$3 (未包含 [$2])"; fi
+}
+
+assert_not_contains() {
+    if [[ "$1" != *"$2"* ]]; then ok; else nok "$3 (不应包含 [$2])"; fi
+}
+
+# 运行命令，捕获 stdout+stderr 与 rc
+run() { # <输出变量前缀> <命令...>
+    local __outvar="$1"; shift
+    local out rc
+    out="$("$@" 2>&1)"; rc=$?
+    printf -v "$__outvar" '%s' "$out"
+    RUN_RC=$rc
+}
+
+strip_ansi() { sed -E 's/\x1b\[[0-9;]*m//g'; }
+
+# ---------- 夹具：新建一个示例项目 ----------
+fixture() { # <目录名>
+    local d="$WORK/$1"
+    mkdir -p "$d"
+    cp "$FRAMEWORK" "$d/bash-cli.sh"
+    chmod +x "$d/bash-cli.sh"
+    ( cd "$d" && ./bash-cli.sh init app.sh >/dev/null 2>&1 && ./bash-cli.sh add greet --main-script app.sh >/dev/null 2>&1 && ./bash-cli.sh add user --main-script app.sh >/dev/null 2>&1 && ./bash-cli.sh add user.add --main-script app.sh >/dev/null 2>&1 )
+    cat > "$d/commands/greet.sh" <<'EOF'
+#!/bin/bash
+cli_greet_func() {
+    echo "name=[$(cli_get_flag name)] force=[$(cli_get_flag force)] mode=[$(cli_get_flag mode)] verbose=[$(cli_get_flag verbose)] pos=[$*]"
+}
+cli_register_command "greet" "cli_greet_func" "打招呼" "长描述" "app.sh greet"
+cli_register_flag "greet" "name"  "n" ""       "名字"     "string" "true"
+cli_register_flag "greet" "force" "f" "false"  "强制"     "bool"   "false"
+cli_register_flag "greet" "mode"  "m" "normal" "模式"     "string" "false"
+EOF
+    cat > "$d/commands/user.add.sh" <<'EOF'
+#!/bin/bash
+cli_user_add_func() { echo "user.add ran"; }
+cli_register_command "user.add" "cli_user_add_func" "加用户" "长描述" "app.sh user.add"
+EOF
+    echo "$d"
+}
+
+echo "═══ bash-cli 测试套件 ═══"
+echo "  框架: $FRAMEWORK"
+echo "  工作区: $WORK"
+
+# ============ 1. 生成器：init / add ============
+begin "生成器 init"
+P=$(fixture t1)
+[[ -f "$P/app.sh" ]]; ok
+assert_contains "$(stat -c '%A' "$P/app.sh")" "x" "主脚本可执行"
+[[ -f "$P/commands/root.sh" ]]; ok
+assert_contains "$(strip_ansi < <(cd "$P" && ./app.sh --help))" "USAGE" "init 后帮助可用"
+
+begin "生成器 add"
+assert_contains "$(cat "$P/app.sh")" "commands/greet.sh" "add 自动追加 source 行"
+assert_contains "$(cat "$P/app.sh")" "commands/user.add.sh" "add 支持子命令文件"
+
+# ============ 2. 帮助系统 ============
+begin "帮助输出"
+run OUT bash -c "cd '$P' && ./app.sh --help"
+H="$(echo "$OUT" | strip_ansi)"
+assert_rc 0 "$RUN_RC" "--help 退出码0"
+assert_contains "$H" "USAGE" "含 USAGE"
+assert_contains "$H" "AVAILABLE COMMANDS" "含命令列表"
+assert_contains "$H" "greet" "列出 greet"
+assert_contains "$H" "user" "列出顶层命令 user（子命令在 user --help 内）"
+
+begin "命令帮助"
+run OUT bash -c "cd '$P' && ./app.sh greet --help"
+H="$(echo "$OUT" | strip_ansi)"
+assert_contains "$H" "--name" "显示命令 flags"
+assert_contains "$H" "required" "标注必填"
+
+# ============ 3. 长 flag 解析 ============
+begin "长 flag"
+run OUT bash -c "cd '$P' && ./app.sh greet --name alice"
+assert_contains "$OUT" "name=[alice]" "空格分隔形式"
+run OUT bash -c "cd '$P' && ./app.sh greet --name=alice"
+assert_contains "$OUT" "name=[alice]" "等号形式"
+run OUT bash -c "cd '$P' && ./app.sh greet --name alice --force"
+assert_contains "$OUT" "force=[true]" "布尔 flag 无值为 true"
+run OUT bash -c "cd '$P' && ./app.sh greet --name alice --force=false"
+assert_contains "$OUT" "force=[false]" "布尔 flag 显式 false"
+
+# ============ 4. 短 flag 解析 ============
+begin "短 flag"
+run OUT bash -c "cd '$P' && ./app.sh greet -n bob"
+assert_contains "$OUT" "name=[bob]" "-n val"
+run OUT bash -c "cd '$P' && ./app.sh greet -n=bob"
+assert_contains "$OUT" "name=[bob]" "-n=val（修复项）"
+run OUT bash -c "cd '$P' && ./app.sh greet -n bob -f"
+assert_contains "$OUT" "force=[true]" "短布尔 -f"
+
+# ============ 5. 默认值 ============
+begin "默认值"
+run OUT bash -c "cd '$P' && ./app.sh greet --name alice"
+assert_contains "$OUT" "mode=[normal]" "未指定走默认值"
+
+# ============ 6. 错误处理 ============
+begin "错误处理"
+run OUT bash -c "cd '$P' && ./app.sh greet"
+assert_rc 1 "$RUN_RC" "缺必填 → rc1"
+assert_contains "$(echo "$OUT" | strip_ansi)" "Required flag" "缺必填有提示"
+
+run OUT bash -c "cd '$P' && ./app.sh greet --name alice --bogus x"
+assert_rc 1 "$RUN_RC" "未知 flag → rc1"
+assert_contains "$(echo "$OUT" | strip_ansi)" "Unknown flag" "未知 flag 提示"
+
+run OUT bash -c "cd '$P' && ./app.sh greet --name"
+assert_rc 1 "$RUN_RC" "flag 缺值 → rc1"
+assert_contains "$(echo "$OUT" | strip_ansi)" "requires a value" "缺值提示"
+
+run OUT bash -c "cd '$P' && ./app.sh greet --name alice --force=maybe"
+assert_rc 1 "$RUN_RC" "bool 非法值 → rc1"
+
+# ============ 7. 位置参数 / -- 分隔 ============
+begin "位置参数"
+run OUT bash -c "cd '$P' && ./app.sh greet --name alice extra1 extra2"
+assert_contains "$OUT" "pos=[extra1 extra2]" "多余参数作位置参数"
+run OUT bash -c "cd '$P' && ./app.sh greet --name alice -- -x --y"
+assert_contains "$OUT" "pos=[-x --y]" "-- 之后不解析为 flag"
+
+# ============ 8. 多级子命令 ============
+begin "子命令"
+run OUT bash -c "cd '$P' && ./app.sh user.add"
+assert_contains "$OUT" "user.add ran" "user.add 分发正确"
+run OUT bash -c "cd '$P' && ./app.sh user.add --help"
+assert_contains "$(echo "$OUT" | strip_ansi)" "USAGE" "子命令帮助"
+
+# ============ 9. 全局 flag 任意位置（修复项） ============
+begin "全局 flag 位置"
+run OUT bash -c "cd '$P' && ./app.sh --verbose greet --name bob"
+assert_rc 0 "$RUN_RC" "全局 flag 在命令前 rc0"
+assert_contains "$OUT" "name=[bob]" "全局 flag 在命令前仍能解析命令"
+assert_contains "$OUT" "verbose=[true]" "全局 flag 生效"
+run OUT bash -c "cd '$P' && ./app.sh greet --name bob --verbose"
+assert_contains "$OUT" "verbose=[true]" "全局 flag 在命令后"
+
+# ============ 10. help 子命令（修复项） ============
+begin "help 子命令"
+run OUT bash -c "cd '$P' && ./app.sh help greet"
+assert_rc 0 "$RUN_RC" "help greet rc0"
+assert_contains "$(echo "$OUT" | strip_ansi)" "--name" "help greet 显示该命令 flags"
+
+# ============ 11. 未知命令建议 / CLI_STRICT（修复项） ============
+begin "未知命令"
+run OUT bash -c "cd '$P' && ./app.sh gret"
+assert_contains "$(echo "$OUT" | strip_ansi)" "Did you mean 'greet'" "typo 给出建议"
+run OUT bash -c "cd '$P' && CLI_STRICT=1 ./app.sh gret"
+assert_rc 1 "$RUN_RC" "CLI_STRICT=1 未知命令 rc1"
+run OUT bash -c "cd '$P' && ./app.sh notes.txt"
+assert_contains "$(echo "$OUT" | strip_ansi)" "Unexpected positional" "普通位置参数不误报建议"
+
+# ============ 12. bundle 打包一致性（关键回归） ============
+begin "bundle 打包"
+run OUT bash -c "cd '$P' && ./bash-cli.sh bundle app.sh"
+BUNDLE="$(ls "$P"/*bundled*.sh 2>/dev/null | head -1)"
+[[ -n "$BUNDLE" ]]; ok
+chmod +x "$BUNDLE" 2>/dev/null
+
+run OUT bash -c "cd '$P' && ./$(basename "$BUNDLE") greet --name alice --force"
+assert_rc 0 "$RUN_RC" "打包版长flag rc0"
+assert_contains "$OUT" "name=[alice]" "打包版长flag解析"
+assert_contains "$OUT" "force=[true]" "打包版布尔flag解析"
+run OUT bash -c "cd '$P' && ./$(basename "$BUNDLE") greet -n=bob"
+assert_contains "$OUT" "name=[bob]" "打包版短flag等号解析"
+run OUT bash -c "cd '$P' && ./$(basename "$BUNDLE") greet"
+assert_rc 1 "$RUN_RC" "打包版缺必填 rc1"
+run OUT bash -c "cd '$P' && ./$(basename "$BUNDLE") user.add"
+assert_contains "$OUT" "user.add ran" "打包版子命令分发"
+run OUT bash -c "cd '$P' && ./$(basename "$BUNDLE") help greet"
+assert_contains "$(echo "$OUT" | strip_ansi)" "USAGE" "打包版 help 子命令"
+run OUT bash -c "cd '$P' && ./$(basename "$BUNDLE") --help"
+assert_contains "$(echo "$OUT" | strip_ansi)" "AVAILABLE COMMANDS" "打包版帮助含命令表"
+
+begin "bundle 路径无关性"
+mkdir -p "$WORK/elsewhere"
+cp "$BUNDLE" "$WORK/elsewhere/"
+run OUT bash -c "cd '$WORK/elsewhere' && ./$(basename "$BUNDLE") greet --name zed"
+assert_rc 0 "$RUN_RC" "异地运行 rc0"
+assert_contains "$OUT" "name=[zed]" "异地运行解析正常"
+# 源版目录被移动/删除后打包版仍可用（真正单文件）
+mv "$P" "$P.moved"
+run OUT bash -c "cd '$WORK/elsewhere' && ./$(basename "$BUNDLE") greet --name zed2"
+assert_contains "$OUT" "name=[zed2]" "源目录改名后打包版仍可用"
+mv "$P.moved" "$P"
+
+# ============ 13. 退出码透传 ============
+begin "退出码透传"
+cat > "$P/commands/fail.sh" <<'EOF'
+#!/bin/bash
+cli_fail_func() { return 3; }
+cli_register_command "fail" "cli_fail_func" "失败" "长描述" "app.sh fail"
+EOF
+# 保持 source 在 cli_run 之前
+python3 - "$P/app.sh" <<'PY'
+import sys
+p=sys.argv[1]; s=open(p).read()
+line='source "$(dirname "$0")/commands/fail.sh"\n'
+if 'commands/fail.sh' not in s:
+    s=s.replace('cli_run "$@"', line+'cli_run "$@"',1)
+open(p,'w').write(s)
+PY
+run OUT bash -c "cd '$P' && ./app.sh fail"
+assert_rc 3 "$RUN_RC" "命令函数 return 3 → 进程 rc3"
+
+# ============ 14. 语法与静态检查 ============
+begin "语法检查"
+for f in "$FRAMEWORK" "$ROOT_DIR/tests/run-tests.sh"; do
+    bash -n "$f"; assert_rc 0 "$?" "bash -n $(basename "$f")"
+done
+
+# ============ 汇总 ============
+TOTAL=$((PASS + FAIL))
+echo
+echo "────────────────────────────────────"
+if (( FAIL == 0 )); then
+    printf '  \033[32m全部通过\033[0m · %d 项断言\n' "$TOTAL"
+    exit 0
+else
+    printf '  \033[31m失败 %d / %d\033[0m\n' "$FAIL" "$TOTAL"
+    echo "  失败明细:"
+    for c in "${FAILED_CASES[@]}"; do echo "    - $c"; done
+    exit 1
+fi

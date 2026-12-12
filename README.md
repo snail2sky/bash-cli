@@ -252,3 +252,32 @@ ANYWHERE/mycli-bundled.sh --help
 通过遵循这些指南，您将能够构建出健壮、可维护且用户友好的 Bash CLI 应用程序。
 
 -----
+
+---
+
+## 🆕 健壮性更新（2026-12）
+
+### 修复
+| 问题 | 修复 |
+|---|---|
+| **全局 flag 放在命令前会失效**（`cli --verbose run ...` 直接报 Unknown flag） | 参数解析改为两遍夹逼：第一遍跳过 flag 与命令段、第二遍从 argv[0] 起完整解析，**flag 可出现在任意位置** |
+| **短 flag 不支持 `-n=value`** | 支持 `-n=value`（与长 flag `--name=value` 对齐） |
+| **`cli help <command>` 不支持** | 新增 `help` 子命令，等价于 `<command> --help` |
+| **未知命令静默通过（rc=0）** | 拼错时输出 `Did you mean '<cmd>'?` 建议；设置 `CLI_STRICT=1` 时直接 rc=1 失败 |
+| 文档缺 `cli_get_flag` 签名 | 见下方「取值 API」 |
+
+### 取值 API
+```bash
+cli_get_flag <flag-name>     # 单参数！局部优先，回退到同名全局 flag
+cli_get_global_flag <name>   # 仅取全局 flag
+```
+
+### 测试（56 项断言）
+```bash
+bash tests/run-tests.sh      # 本地，零依赖
+```
+覆盖：生成器(init/add)、帮助渲染、长/短 flag 全形态、必填/未知/缺值错误、默认值、
+位置参数与 `--` 分隔、多级子命令、全局 flag 位置、未知命令建议与 CLI_STRICT、
+**bundle 打包一致性**、打包版路径无关性、退出码透传、语法检查。
+
+CI（GitHub Actions）：`bash -n` + `shellcheck(错误级阻塞)` + 56 项测试 + bundle 端到端冒烟。

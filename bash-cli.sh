@@ -487,14 +487,62 @@ cli_display_help() {
 }
 
 
+
+# 供未知命令提示用：在已注册命令里找最接近的一个（前缀包含 或 编辑距离<=2）
+_cli_similar_commands() {
+    local target="$1" best="" bestd=99 cmd cand d
+    for cmd in "${!CLI_COMMANDS[@]}"; do
+        [[ "$cmd" == "root" ]] && continue
+        cand="${cmd%%.*}"
+        if [[ "$target" == "$cand"* || "$cand" == "$target"* ]]; then
+            echo "$cmd"; return 0
+        fi
+        # 简易编辑距离（仅小写化后比较，长度<12才计算）
+        if (( ${#target} < 12 && ${#cand} < 12 )); then
+            local a="$target" b="$cand"
+            local la=${#a} lb=${#b} i j
+            local -a prev row
+            for ((j=0;j<=lb;j++)); do prev[j]=$j; done
+            for ((i=1;i<=la;i++)); do
+                row[0]=$i
+                for ((j=1;j<=lb;j++)); do
+                    local cost=1
+                    [[ "${a:i-1:1}" == "${b:j-1:1}" ]] && cost=0
+                    local del=$((prev[j]+1)) ins=$((row[j-1]+1)) sub=$((prev[j-1]+cost))
+                    d=$del; (( ins < d )) && d=$ins; (( sub < d )) && d=$sub
+                    row[j]=$d
+                done
+                for ((j=0;j<=lb;j++)); do prev[j]=${row[j]}; done
+            done
+            d=${prev[lb]}
+            if (( d < bestd )); then bestd=$d; best="$cmd"; fi
+        fi
+    done
+    (( bestd <= 2 )) && { echo "$best"; return 0; }
+    return 1
+}
+
 # Internal function to parse arguments and flags.
 # Args: all arguments passed to the main script
 _cli_parse_args() {
     local cmd_args=("$@")
+
+    # Fix: 支持 `cli help <command>` 习惯用法（等价于 `cli <command> --help`）
+    if [[ "${cmd_args[0]:-}" == "help" ]]; then
+        local help_target="${cmd_args[1]:-root}"
+        if [[ -v CLI_COMMANDS["$help_target"] ]]; then
+            cli_display_help "$help_target"
+        else
+            cli_display_help "root"
+        fi
+        exit 0
+    fi
+
     local cmd_path_candidate="" # Stores the potential command path discovered
     local current_arg_index=0
     local is_help_requested_via_flag=false
     local has_explicit_command_arg=false # Tracks if a non-flag, non-help argument was seen as a command candidate
+    local cmd_seg_indices=() # Fix: 命令段参数在 argv 中的下标（第二遍跳过它们）
 
     # First pass: Determine command path candidate and check for --help/ -h early
     for (( i=0; i<${#cmd_args[@]}; i++ )); do
@@ -508,7 +556,25 @@ _cli_parse_args() {
             fi
             break # Stop parsing, help requested
         elif [[ "$arg" == --* || "$arg" == -* ]]; then
-            break # Stop at first non-help flag
+            # Fix: 命令前的全局/任意已注册 flag 不再中断第一遍扫描
+            # （此前 `cli --verbose greet ...` 会因 break 导致命令识别失败）
+            local _fname="${arg#--}"; _fname="${_fname#-}"
+            _fname="${_fname%%=*}"
+            local _ftype="" _k=""
+            for _k in "${!CLI_FLAG_TYPES[@]}"; do
+                local _suffix="${_k#*_}"
+                if [[ "$_suffix" == "$_fname" ]] || \
+                   [[ "${#arg}" -eq 2 && "${CLI_FLAG_SHORT_CHARS["$_k"]:-}" == "${arg#-}" ]]; then
+                    _ftype="${CLI_FLAG_TYPES["$_k"]}"; break
+                fi
+            done
+            if [[ -z "$_ftype" ]]; then
+                break # 未知 flag：留给第二遍报错
+            fi
+            if [[ "$_ftype" != "bool" && "$arg" != *=* ]] && (( i + 1 < ${#cmd_args[@]} )); then
+                i=$((i + 1)) # 跳过 value-type flag 的值
+            fi
+            continue
         elif [[ "$arg" == "--" ]]; then
             break # Stop at argument separator
         else
@@ -526,6 +592,7 @@ _cli_parse_args() {
             if [[ "$arg" =~ ^[a-zA-Z0-9_-]+(\.[a-zA-Z0-9_-]+)*$ ]] && [[ -v CLI_COMMANDS["$potential_next_cmd_path"] ]]; then
                 cmd_path_candidate="$potential_next_cmd_path"
                 current_arg_index=$((i + 1)) # This argument was a command segment
+                cmd_seg_indices+=("$i")
                 has_explicit_command_arg=true
             else
                 # This argument is not part of a valid, registered command path.
@@ -540,6 +607,26 @@ _cli_parse_args() {
         local target_cmd_for_help="${cmd_path_candidate:-root}" # Default to root if no command candidate found
         cli_display_help "$target_cmd_for_help"
         exit 0
+    fi
+
+    # Fix: 未知命令提示（typo 不再静默）；CLI_STRICT=1 时直接失败
+    if [[ -z "$cmd_path_candidate" ]]; then
+        local _first_pos="" _a
+        for _a in "${cmd_args[@]}"; do
+            case "$_a" in --*|-*|"") continue ;; *) _first_pos="$_a"; break ;; esac
+        done
+        if [[ -n "$_first_pos" && ! -v CLI_COMMANDS["$_first_pos"] && "$_first_pos" =~ ^[a-zA-Z0-9_.-]+$ ]]; then
+            local _sug
+            if _sug=$(_cli_similar_commands "$_first_pos"); then
+                echo -e "${CLI_COLOR_YELLOW}Warning: Unknown command '${_first_pos}'. Did you mean '${_sug}'?${CLI_COLOR_RESET}" >&2
+            elif [[ "${CLI_STRICT:-0}" == "1" ]]; then
+                echo -e "${CLI_COLOR_RED}Error: Unknown command: '${_first_pos}'.${CLI_COLOR_RESET}" >&2
+            fi
+            if [[ "${CLI_STRICT:-0}" == "1" ]]; then
+                cli_display_help "root"
+                exit 1
+            fi
+        fi
     fi
 
     # Determine the actual command path to execute
@@ -591,8 +678,15 @@ _cli_parse_args() {
 
     # Second pass: Parse flags and positional arguments
     local skip_flags=false
-    for (( i=current_arg_index; i<${#cmd_args[@]}; i++ )); do
+    # Fix: 从 argv[0] 开始扫描（此前从命令后开始，导致 `--global cmd` 的 flag 被跳过不解析）
+    for (( i=0; i<${#cmd_args[@]}; i++ )); do
         local arg="${cmd_args[$i]}"
+        # 跳过已被识别为命令段的参数
+        local _is_cmd_seg=false
+        for _si in "${cmd_seg_indices[@]:-}"; do
+            [[ "$_si" == "$i" ]] && { _is_cmd_seg=true; break; }
+        done
+        if [[ "$_is_cmd_seg" == "true" ]]; then continue; fi
 
         if [[ "$arg" == "--" ]]; then
             skip_flags=true
@@ -661,6 +755,25 @@ _cli_parse_args() {
             parsed=true
         # Try to parse as short flag (-f)
         elif [[ "$arg" == -* && "$arg" != "-" ]]; then
+            # Fix: 支持 `-n=value`（此前只有 `-n value` 与 `-nvalue`）
+            if [[ "${arg#-}" =~ ^[A-Za-z]=.+$ ]]; then
+                local _sk="${arg%%=*}"        # -n
+                local _sv="${arg#*=}"        # value
+                local _sc="${_sk#-}"         # n
+                local _sfound="" _stype=""
+                for _k in "${!CLI_FLAG_SHORT_CHARS[@]}"; do
+                    if [[ "${CLI_FLAG_SHORT_CHARS["$_k"]}" == "$_sc" ]] && \
+                       { [[ "$_k" == "${CLI_CURRENT_COMMAND}_"* ]] || [[ "$_k" == root_* ]]; }; then
+                        _sfound="${_k#*_}"; _stype="${CLI_FLAG_TYPES["$_k"]}"; break
+                    fi
+                done
+                if [[ -n "$_sfound" ]]; then
+                    CLI_PARSED_FLAGS["${CLI_CURRENT_COMMAND}_${_sfound}"]="$_sv"
+                    parsed=true
+                    arg="" # 消费掉，跳过常规短flag处理
+                fi
+            fi
+            [[ -n "$arg" ]] || continue
             local short_chars="${arg#-}"
             for ((j=0; j<${#short_chars}; j++)); do
                 local char="${short_chars:$j:1}"
