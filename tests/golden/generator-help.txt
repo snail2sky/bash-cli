@@ -21,5 +21,5 @@ COMMAND SPECIFIC OPTIONS:
 
   bundle options:
     --output <file>           Specify the output bundled file name (default: <main_script_name>-bundled.sh).
-    --keep-shebang            Keep the shebang (#!/bin/bash) from the main script in the bundled output.
+    --keep-shebang            Keep the shebang (#!/usr/bin/env bash) from the main script in the bundled output.
     -h, --help                Show this help message.

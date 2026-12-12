@@ -4,18 +4,18 @@ _cli_wrap() {
     local width="${COLUMNS:-100}"
     (( width < 40 )) && width=40
     local max=$(( width - ${#indent} ))
-    local line="" word out=""
+    local line="" word wrapped=""
     for word in $text; do
         if (( ${#line} + ${#word} + 1 > max )); then
-            out+="${indent}${line}"$'\n'
+            wrapped+="${indent}${line}"$'\n'
             line="$word"
         else
             [[ -n "$line" ]] && line+=" "
             line+="$word"
         fi
     done
-    [[ -n "$line" ]] && out+="${indent}${line}"$'\n'
-    printf '%s' "$out"
+    [[ -n "$line" ]] && wrapped+="${indent}${line}"$'\n'
+    printf '%s' "$wrapped"
 }
 
 cli_display_help() {

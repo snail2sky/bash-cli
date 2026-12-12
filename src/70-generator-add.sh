@@ -48,7 +48,7 @@ _cli_generator_init() {
 
     # Create main CLI script
     cat << EOF > "$main_script_name"
-#!/bin/bash
+#!/usr/bin/env bash
 # Main CLI script for ${main_script_name}
 
 # Ensure Bash 4.x+ for associative arrays
@@ -85,7 +85,7 @@ EOF
 
     # Create root command file
     cat << EOF > "${commands_dir}/root.sh"
-#!/bin/bash
+#!/usr/bin/env bash
 
 # Root command function, executed when no specific command is provided.
 cli_root_func() {
@@ -200,7 +200,7 @@ _cli_generator_add() {
     local example_placeholder="\${CLI_TOOL_NAME} ${command_path}"
 
     cat << EOF > "$command_file"
-#!/bin/bash
+#!/usr/bin/env bash
 
 # Function for the '${command_path}' command.
 ${func_name}() {

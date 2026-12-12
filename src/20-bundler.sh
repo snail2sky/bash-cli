@@ -8,16 +8,16 @@ _cli_relpath() {
     IFS='/' read -r -a b_raw <<< "${base#/}"
     IFS='/' read -r -a t_raw <<< "${target#/}"
     # 归一化：丢弃 "."，处理 ".."
-    _cli_norm_parts() { # 数组名（nameref 不可用于 4.0，改用全局临时数组）
-        local -a out=() comp
+    _cli_norm_parts() {
+        local -a _np_out=() comp
         for comp in "$@"; do
             case "$comp" in
                 ""|".") continue ;;
-                "..") (( ${#out[@]} > 0 )) && unset 'out[-1]' || out+=("..") ;;
-                *) out+=("$comp") ;;
+                "..") if (( ${#_np_out[@]} > 0 )); then unset '_np_out[-1]'; else _np_out+=(".."); fi ;;
+                *) _np_out+=("$comp") ;;
             esac
         done
-        printf '%s\n' "${out[@]}"
+        printf '%s\n' "${_np_out[@]}"
     }
     local _b_norm _t_norm
     _b_norm="$(_cli_norm_parts "${b_raw[@]}")"
