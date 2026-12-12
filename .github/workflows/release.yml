@@ -1,0 +1,30 @@
+name: Release
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: 构建单文件产物
+        run: |
+          bash build.sh
+          VERSION="${GITHUB_REF_NAME}"
+          mkdir -p dist
+          cp bash-cli.sh dist/bash-cli.sh
+          chmod +x dist/bash-cli.sh
+          ( cd dist && sha256sum bash-cli.sh > bash-cli.sh.sha256 )
+          tar czf "dist/bash-cli-${VERSION}.tar.gz" -C dist bash-cli.sh bash-cli.sh.sha256
+      - name: 发布
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            dist/bash-cli.sh
+            dist/bash-cli.sh.sha256
+            dist/*.tar.gz
+          generate_release_notes: true

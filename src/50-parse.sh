@@ -1,0 +1,444 @@
+_cli_similar_commands() {
+    local target="$1" best="" bestd=99 cmd cand d
+    for cmd in "${!CLI_COMMANDS[@]}"; do
+        [[ "$cmd" == "root" ]] && continue
+        cand="${cmd%%.*}"
+        if [[ "$target" == "$cand"* || "$cand" == "$target"* ]]; then
+            echo "$cmd"; return 0
+        fi
+        # 简易编辑距离（仅小写化后比较，长度<12才计算）
+        if (( ${#target} < 12 && ${#cand} < 12 )); then
+            local a="$target" b="$cand"
+            local la=${#a} lb=${#b} i j
+            local -a prev row
+            for ((j=0;j<=lb;j++)); do prev[j]=$j; done
+            for ((i=1;i<=la;i++)); do
+                row[0]=$i
+                for ((j=1;j<=lb;j++)); do
+                    local cost=1
+                    [[ "${a:i-1:1}" == "${b:j-1:1}" ]] && cost=0
+                    local del=$((prev[j]+1)) ins=$((row[j-1]+1)) sub=$((prev[j-1]+cost))
+                    d=$del; (( ins < d )) && d=$ins; (( sub < d )) && d=$sub
+                    row[j]=$d
+                done
+                for ((j=0;j<=lb;j++)); do prev[j]=${row[j]}; done
+            done
+            d=${prev[lb]}
+            if (( d < bestd )); then bestd=$d; best="$cmd"; fi
+        fi
+    done
+    (( bestd <= 2 )) && { echo "$best"; return 0; }
+    return 1
+}
+
+# 构建 flag 索引（O(1) 查找，替代原来的全表遍历）
+_cli_build_flag_index() {
+    _CLI_FLAG_INDEX=()
+    _CLI_SHORT_INDEX=()
+    local key sc
+    for key in "${!CLI_FLAGS[@]}"; do
+        local fname="${key#*_}"
+        _CLI_FLAG_INDEX["$fname"]="${_CLI_FLAG_INDEX["$fname"]:-} ${key}"
+        sc="${CLI_FLAG_SHORT_CHARS["$key"]:-}"
+        [[ -n "$sc" ]] && _CLI_SHORT_INDEX["$sc"]="${_CLI_SHORT_INDEX["$sc"]:-} ${key}"
+    done
+}
+
+# 重置解析状态：支持同一进程内多次 cli_run（测试/嵌套）不串味
+cli_reset() {
+    CLI_CURRENT_COMMAND=""
+    CLI_POSITIONAL_ARGS=()
+    CLI_PARSED_FLAGS=()
+    # shellcheck disable=SC2034  # 供使用者判断 CLI 是否已运行
+    CLI_IS_RUNNING=true
+    _cli_build_flag_index
+}
+
+# Internal function to parse arguments and flags.
+# Args: all arguments passed to the main script
+_cli_parse_args() {
+    local cmd_args=("$@")
+
+    # Fix: 支持 `cli help <command>` 习惯用法（等价于 `cli <command> --help`）
+    if [[ "${cmd_args[0]:-}" == "help" ]]; then
+        local help_target="${cmd_args[1]:-root}"
+        if [[ -v CLI_COMMANDS["$help_target"] ]]; then
+            cli_display_help "$help_target"
+        else
+            cli_display_help "root"
+        fi
+        exit 0
+    fi
+
+    local cmd_path_candidate="" # Stores the potential command path discovered
+    local is_help_requested_via_flag=false
+    local cmd_seg_indices=() # Fix: 命令段参数在 argv 中的下标（第二遍跳过它们）
+
+    # First pass: Determine command path candidate and check for --help/ -h early
+    for (( i=0; i<${#cmd_args[@]}; i++ )); do
+        local arg="${cmd_args[$i]}"
+        if [[ "$arg" == "--help" || "$arg" == "-h" ]]; then
+            is_help_requested_via_flag=true
+            # If help is requested, the command path candidate is what was built so far
+            # Or if it's the very first arg, then it implies root help.
+            if [[ -z "$cmd_path_candidate" ]]; then
+                cmd_path_candidate="root"
+            fi
+            break # Stop parsing, help requested
+        elif [[ "$arg" == --* || "$arg" == -* ]]; then
+            # Fix: 命令前的全局/任意已注册 flag 不再中断第一遍扫描
+            # （此前 `cli --verbose greet ...` 会因 break 导致命令识别失败）
+            local _fname="${arg#--}"; _fname="${_fname#-}"
+            _fname="${_fname%%=*}"
+            local _ftype="" _k=""
+            for _k in "${!CLI_FLAG_TYPES[@]}"; do
+                local _suffix="${_k#*_}"
+                if [[ "$_suffix" == "$_fname" ]] || \
+                   [[ "${#arg}" -eq 2 && "${CLI_FLAG_SHORT_CHARS["$_k"]:-}" == "${arg#-}" ]]; then
+                    _ftype="${CLI_FLAG_TYPES["$_k"]}"; break
+                fi
+            done
+            if [[ -z "$_ftype" ]]; then
+                break # 未知 flag：留给第二遍报错
+            fi
+            if [[ "$_ftype" != "bool" && "$arg" != *=* ]] && (( i + 1 < ${#cmd_args[@]} )); then
+                i=$((i + 1)) # 跳过 value-type flag 的值
+            fi
+            continue
+        elif [[ "$arg" == "--" ]]; then
+            break # Stop at argument separator
+        else
+            # This segment could be a command path part or a positional argument.
+            # We assume it's a command path part until we can't find a matching command.
+            local potential_next_cmd_path=""
+            if [[ -z "$cmd_path_candidate" ]]; then
+                potential_next_cmd_path="$arg"
+            else
+                potential_next_cmd_path="${cmd_path_candidate}.${arg}"
+            fi
+
+            # Check if this potential command path actually exists as a registered command
+            # And ensure it looks like a valid command segment (not a random string)
+            if [[ "$arg" =~ ^[a-zA-Z0-9_-]+(\.[a-zA-Z0-9_-]+)*$ ]] && [[ -v CLI_COMMANDS["$potential_next_cmd_path"] ]]; then
+                cmd_path_candidate="$potential_next_cmd_path"
+                cmd_seg_indices+=("$i")
+            else
+                # This argument is not part of a valid, registered command path.
+                # Treat the rest as positional arguments for the command found so far (or root).
+                break
+            fi
+        fi
+    done
+
+    # If --help or -h was found, display help for the determined command or root
+    if $is_help_requested_via_flag; then
+        local target_cmd_for_help="${cmd_path_candidate:-root}" # Default to root if no command candidate found
+        cli_display_help "$target_cmd_for_help"
+        exit 0
+    fi
+
+    # Fix: 未知命令提示（typo 不再静默）；CLI_STRICT=1 时直接失败
+    if [[ -z "$cmd_path_candidate" ]]; then
+        local _first_pos="" _a
+        for _a in "${cmd_args[@]}"; do
+            case "$_a" in --*|-*|"") continue ;; *) _first_pos="$_a"; break ;; esac
+        done
+        if [[ -n "$_first_pos" && ! -v CLI_COMMANDS["$_first_pos"] && "$_first_pos" =~ ^[a-zA-Z0-9_.-]+$ ]]; then
+            local _sug
+            if _sug=$(_cli_similar_commands "$_first_pos"); then
+                echo -e "${CLI_COLOR_YELLOW}Warning: Unknown command '${_first_pos}'. Did you mean '${_sug}'?${CLI_COLOR_RESET}" >&2
+            elif [[ "${CLI_STRICT:-0}" == "1" ]]; then
+                echo -e "${CLI_COLOR_RED}Error: Unknown command: '${_first_pos}'.${CLI_COLOR_RESET}" >&2
+            fi
+            if [[ "${CLI_STRICT:-0}" == "1" ]]; then
+                cli_display_help "root"
+                exit "$CLI_EX_USAGE"
+            fi
+        fi
+    fi
+
+    # Determine the actual command path to execute
+    if [[ -z "$cmd_path_candidate" ]]; then
+        # No command was explicitly provided, and no help flag was seen.
+        # Default to "root" command.
+        CLI_CURRENT_COMMAND="root"
+    elif [[ -v CLI_COMMANDS["$cmd_path_candidate"] ]]; then
+        # A valid command was explicitly provided.
+        CLI_CURRENT_COMMAND="$cmd_path_candidate"
+    else
+        # Command candidate found but doesn't exist. This should ideally not happen
+        # if the first pass logic is robust, but as a safeguard.
+        echo -e "${CLI_COLOR_RED}Error: Unknown command: '${cmd_path_candidate}'.${CLI_COLOR_RESET}" >&2
+        cli_display_help "root"
+        exit 1
+    fi
+
+
+    # Initialize parsed flags with empty strings to avoid issues
+    # We do this for all potential flags for the current command context (local and global)
+    local relevant_flag_keys=()
+    for key in "${!CLI_FLAGS[@]}"; do
+        if [[ "$key" == "${CLI_CURRENT_COMMAND}_"* ]]; then
+            relevant_flag_keys+=("$key")
+        elif [[ "$key" == "root_"* ]]; then
+            local flag_name="${key#root_}"
+            local found_local_override=false
+            for local_key in "${!CLI_FLAGS[@]}"; do
+                # Check if this global flag is already overridden by a local flag with the same name
+                local local_flag_name="${local_key##*_}"
+                if [[ "$local_flag_name" == "$flag_name" && "$local_key" == "${CLI_CURRENT_COMMAND}_${local_flag_name}" ]]; then
+                    found_local_override=true
+                    break
+                fi
+            done
+            if ! $found_local_override; then
+                relevant_flag_keys+=("$key")
+            fi
+        fi
+    done
+
+    for registered_key in "${relevant_flag_keys[@]}"; do
+        local original_flag_name="${CLI_FLAGS["$registered_key"]}"
+        CLI_PARSED_FLAGS["${CLI_CURRENT_COMMAND}_${original_flag_name}"]="" # Initialize with empty string
+    done
+
+
+    # Second pass: Parse flags and positional arguments
+    local skip_flags=false
+    # Fix: 从 argv[0] 开始扫描（此前从命令后开始，导致 `--global cmd` 的 flag 被跳过不解析）
+    for (( i=0; i<${#cmd_args[@]}; i++ )); do
+        local arg="${cmd_args[$i]}"
+        # 跳过已被识别为命令段的参数
+        local _is_cmd_seg=false
+        for _si in "${cmd_seg_indices[@]:-}"; do
+            [[ "$_si" == "$i" ]] && { _is_cmd_seg=true; break; }
+        done
+        if [[ "$_is_cmd_seg" == "true" ]]; then continue; fi
+
+        if [[ "$arg" == "--" ]]; then
+            skip_flags=true
+            continue
+        fi
+
+        if $skip_flags; then
+            CLI_POSITIONAL_ARGS+=("$arg")
+            continue
+        fi
+
+        local parsed=false
+
+        # Try to parse as long flag (--flag-name)
+        if [[ "$arg" == --* ]]; then
+            local flag_name="${arg#--}"
+            local flag_value=""
+            local original_flag_name="${flag_name}" # Keep original for error messages
+
+            if [[ "$flag_name" =~ = ]]; then
+                flag_value="${flag_name#*=}"
+                flag_name="${flag_name%%=*}"
+            fi
+
+            local flag_key_current_cmd="${CLI_CURRENT_COMMAND}_${flag_name}"
+            local flag_key_root="root_${flag_name}"
+
+            local flag_type=""
+
+            if [[ -v CLI_FLAG_TYPES["$flag_key_current_cmd"] ]]; then
+                flag_type="${CLI_FLAG_TYPES["$flag_key_current_cmd"]}"
+            elif [[ -v CLI_FLAG_TYPES["$flag_key_root"] ]]; then
+                flag_type="${CLI_FLAG_TYPES["$flag_key_root"]}"
+            fi
+
+            if [[ -z "$flag_type" ]]; then
+                echo -e "${CLI_COLOR_RED}Error: Unknown flag: --${original_flag_name}${CLI_COLOR_RESET}" >&2
+                cli_display_help "$CLI_CURRENT_COMMAND"
+                exit "$CLI_EX_USAGE"
+            fi
+
+            if [[ "$flag_type" == "bool" ]]; then
+                if [[ -n "$flag_value" && "$flag_value" != "true" && "$flag_value" != "false" ]]; then
+                    echo -e "${CLI_COLOR_RED}Error: Invalid value for boolean flag --${flag_name}. Expected 'true' or 'false'.${CLI_COLOR_RESET}" >&2
+                    exit "$CLI_EX_USAGE"
+                fi
+                CLI_PARSED_FLAGS["${CLI_CURRENT_COMMAND}_${flag_name}"]="${flag_value:-true}" # Default to true if no value provided
+            else # string type
+                if [[ -n "$flag_value" ]]; then
+                    CLI_PARSED_FLAGS["${CLI_CURRENT_COMMAND}_${flag_name}"]="$flag_value"
+                else
+                    # Check next argument for value, ensuring it's not another flag
+                    if (( i + 1 < ${#cmd_args[@]} )) && [[ "${cmd_args[$((i+1))]}" != --* && "${cmd_args[$((i+1))]}" != -* ]]; then
+                        CLI_PARSED_FLAGS["${CLI_CURRENT_COMMAND}_${flag_name}"]="${cmd_args[$((i+1))]}"
+                        i=$((i + 1)) # Consume the next argument
+                    else
+                        echo -e "${CLI_COLOR_RED}Error: Flag '--${flag_name}' requires a value.${CLI_COLOR_RESET}" >&2
+                        cli_display_help "$CLI_CURRENT_COMMAND"
+                        exit "$CLI_EX_USAGE"
+                    fi
+                fi
+            fi
+            parsed=true
+        # Try to parse as short flag (-f)
+        elif [[ "$arg" == -* && "$arg" != "-" ]]; then
+            # Fix: 支持 `-n=value`（此前只有 `-n value` 与 `-nvalue`）
+            if [[ "${arg#-}" =~ ^[A-Za-z]=.+$ ]]; then
+                local _sk="${arg%%=*}"        # -n
+                local _sv="${arg#*=}"        # value
+                local _sc="${_sk#-}"         # n
+                local _sfound="" _stype=""
+                for _k in "${!CLI_FLAG_SHORT_CHARS[@]}"; do
+                    if [[ "${CLI_FLAG_SHORT_CHARS["$_k"]}" == "$_sc" ]] && \
+                       { [[ "$_k" == "${CLI_CURRENT_COMMAND}_"* ]] || [[ "$_k" == root_* ]]; }; then
+                        _sfound="${_k#*_}"; _stype="${CLI_FLAG_TYPES["$_k"]}"; break
+                    fi
+                done
+                if [[ -n "$_sfound" ]]; then
+                    CLI_PARSED_FLAGS["${CLI_CURRENT_COMMAND}_${_sfound}"]="$_sv"
+                    parsed=true
+                    arg="" # 消费掉，跳过常规短flag处理
+                fi
+            fi
+            [[ -n "$arg" ]] || continue
+            local short_chars="${arg#-}"
+            for ((j=0; j<${#short_chars}; j++)); do
+                local char="${short_chars:$j:1}"
+                local found_flag_name=""
+                local found_flag_type=""
+
+                # 索引查找：优先当前命令，再回退全局（O(1)，替代全表遍历）
+                local _cand
+                for _cand in ${_CLI_SHORT_INDEX["$char"]:-}; do
+                    if [[ "$_cand" == "${CLI_CURRENT_COMMAND}_"* ]]; then
+                        found_flag_name="${_cand#"${CLI_CURRENT_COMMAND}"_}"
+                        found_flag_type="${CLI_FLAG_TYPES["$_cand"]}"
+                        break
+                    fi
+                done
+                if [[ -z "$found_flag_name" ]]; then
+                    for _cand in ${_CLI_SHORT_INDEX["$char"]:-}; do
+                        if [[ "$_cand" == "root_"* ]]; then
+                            found_flag_name="${_cand#root_}"
+                            found_flag_type="${CLI_FLAG_TYPES["$_cand"]}"
+                            break
+                        fi
+                    done
+                fi
+
+                if [[ -z "$found_flag_name" ]]; then
+                    echo -e "${CLI_COLOR_RED}Error: Unknown short flag: -${char}${CLI_COLOR_RESET}" >&2
+                    cli_display_help "$CLI_CURRENT_COMMAND"
+                    exit "$CLI_EX_USAGE"
+                fi
+
+                if [[ "$found_flag_type" == "bool" ]]; then
+                    CLI_PARSED_FLAGS["${CLI_CURRENT_COMMAND}_${found_flag_name}"]="true"
+                else # string type
+                    # If it's a string flag, it must be the last short char in a group
+                    if (( j + 1 < ${#short_chars} )); then
+                        echo -e "${CLI_COLOR_RED}Error: String flag '-${char}' must be the last in a short flag group (e.g., -abc is ok if c is string, -acb is not).${CLI_COLOR_RESET}" >&2
+                        exit 1
+                    fi
+                    # Check next argument for value, ensuring it's not another flag
+                    if (( i + 1 < ${#cmd_args[@]} )) && [[ "${cmd_args[$((i+1))]}" != --* && "${cmd_args[$((i+1))]}" != -* ]]; then
+                        CLI_PARSED_FLAGS["${CLI_CURRENT_COMMAND}_${found_flag_name}"]="${cmd_args[$((i+1))]}"
+                        i=$((i + 1)) # Consume next argument
+                    else
+                        echo -e "${CLI_COLOR_RED}Error: Flag '-${char}' requires a value.${CLI_COLOR_RESET}" >&2
+                        cli_display_help "$CLI_CURRENT_COMMAND"
+                        exit "$CLI_EX_USAGE"
+                    fi
+                fi
+            done
+            parsed=true
+        fi
+
+        if ! $parsed; then
+            CLI_POSITIONAL_ARGS+=("$arg")
+        fi
+    done
+}
+
+# Internal function to apply default flag values and validate required flags.
+_cli_apply_defaults_and_validate() {
+    local cmd_path="$CLI_CURRENT_COMMAND"
+
+    # Collect all relevant flag keys (for current command and global)
+    local relevant_flag_keys=()
+    for key in "${!CLI_FLAGS[@]}"; do
+        if [[ "$key" == "${cmd_path}_"* ]]; then
+            relevant_flag_keys+=("$key")
+        elif [[ "$key" == "root_"* ]]; then
+            local flag_name="${key#root_}"
+            local found_local_override=false
+            for local_key in "${!CLI_FLAGS[@]}"; do
+                # Check if this global flag is already overridden by a local flag with the same name
+                local local_flag_name="${local_key##*_}"
+                if [[ "$local_flag_name" == "$flag_name" && "$local_key" == "${cmd_path}_${local_flag_name}" ]]; then
+                    found_local_override=true
+                    break
+                fi
+            done
+            if ! $found_local_override; then
+                relevant_flag_keys+=("$key")
+            fi
+        fi
+    done
+
+    for registered_key in "${relevant_flag_keys[@]}"; do
+        local original_flag_name="${CLI_FLAGS["$registered_key"]}"
+        local full_flag_key="${CLI_CURRENT_COMMAND}_${original_flag_name}" # Key for CLI_PARSED_FLAGS
+
+        # If flag was not parsed, set its default value
+        if [[ -z "${CLI_PARSED_FLAGS["$full_flag_key"]}" ]]; then
+            local default_value="${CLI_FLAG_DEFAULT_VALUES["$registered_key"]}"
+            if [[ -n "$default_value" ]]; then
+                CLI_PARSED_FLAGS["$full_flag_key"]="$default_value"
+            fi
+        fi
+
+        # Validate required flags
+        local is_required="${CLI_FLAG_REQUIRED["$registered_key"]}"
+        if [[ "$is_required" == "true" ]]; then
+            if [[ -z "${CLI_PARSED_FLAGS["$full_flag_key"]}" ]]; then
+                echo -e "${CLI_COLOR_RED}Error: Required flag --${original_flag_name} not set for command context '${cmd_path}'.${CLI_COLOR_RESET}" >&2
+                cli_display_help "$cmd_path"
+                exit "$CLI_EX_USAGE"
+            fi
+        fi
+    done
+}
+
+# Main entry point for the CLI framework.
+# Args: all arguments passed to the main script (e.g., "$@")
+cli_run() {
+    cli_reset
+    _cli_parse_args "$@"
+
+    # 可观测性：把全局 flag 映射为日志级别；--trace 打开 set -x
+    if [[ "$(cli_get_global_flag quiet)" == "true" ]]; then
+        CLI_LOG_LEVEL=0
+    elif [[ "$(cli_get_global_flag verbose)" == "true" ]]; then
+        CLI_LOG_LEVEL=2
+    fi
+    if [[ "$(cli_get_global_flag trace)" == "true" ]]; then
+        CLI_LOG_LEVEL=3
+        set -x
+    fi
+    # 弃用提示
+    _cli_check_deprecation "$CLI_CURRENT_COMMAND"
+    _cli_apply_defaults_and_validate
+
+    local func_to_execute="${CLI_COMMANDS["$CLI_CURRENT_COMMAND"]}"
+
+    if [[ -z "$func_to_execute" ]]; then
+        echo -e "${CLI_COLOR_RED}Error: Internal error: Command '${CLI_CURRENT_COMMAND}' function not found.${CLI_COLOR_RESET}" >&2
+        cli_display_help "root"
+        exit 1
+    fi
+
+    # Execute the command function with positional arguments
+    "$func_to_execute" "${CLI_POSITIONAL_ARGS[@]}"
+}
+
+# --- Code Generation Tool Functions ---
+
+# Displays help for the bash-cli.sh generator itself.

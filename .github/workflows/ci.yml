@@ -5,31 +5,67 @@ on:
   pull_request:
 
 jobs:
-  test:
+  # 源码 → 单文件产物一致性（构建产物必须已提交）
+  build-check:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - name: 构建并校验产物同步
+        run: |
+          cp bash-cli.sh /tmp/before
+          bash build.sh
+          diff -q /tmp/before bash-cli.sh || { echo "::error::bash-cli.sh 与 src/ 不同步，请运行 ./build.sh 并提交"; exit 1; }
+
+  test:
+    name: test (${{ matrix.name }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: ubuntu-bash5
+            os: ubuntu-latest
+          - name: macos-bash5
+            os: macos-latest
+          - name: alpine-bash5
+            os: ubuntu-latest
+            container: alpine:3.20
+    runs-on: ${{ matrix.os }}
+    container: ${{ matrix.container || '' }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 安装依赖（alpine）
+        if: matrix.container == 'alpine:3.20'
+        run: apk add --no-cache bash coreutils shellcheck gcc musl-dev git
+
+      - name: 安装 bash5 + shellcheck（macOS）
+        if: runner.os == 'macOS'
+        run: |
+          brew install bash shellcheck
+          echo "/opt/homebrew/bin" >> "$GITHUB_PATH"
+          echo "/usr/local/bin" >> "$GITHUB_PATH"
+
+      - name: shellcheck（错误级阻塞）
+        run: shellcheck --severity=error bash-cli.sh build.sh tests/*.sh
 
       - name: 语法检查
         run: |
           bash -n bash-cli.sh
-          bash -n tests/run-tests.sh
-
-      - name: shellcheck（错误级：阻塞）
-        run: shellcheck --severity=error bash-cli.sh tests/run-tests.sh
-
-      - name: shellcheck（警告级：仅提示）
-        continue-on-error: true
-        run: shellcheck -S warning bash-cli.sh tests/run-tests.sh
+          for f in src/*.sh tests/*.sh build.sh; do bash -n "$f"; done
 
       - name: 测试套件
         run: bash tests/run-tests.sh
+
+      - name: 性能基准
+        env:
+          BENCH_LIMIT_MS: 120
+        run: bash tests/bench.sh
 
   bundle-smoke:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: 最小端到端（init/add/bundle/run）
+      - name: 端到端（init → add → bundle → 运行）
         run: |
           d=$(mktemp -d); cd "$d"
           cp "$GITHUB_WORKSPACE/bash-cli.sh" .; chmod +x bash-cli.sh
@@ -42,5 +78,8 @@ jobs:
           cli_register_flag "hello" "name" "n" "" "name" "string" "true"
           SH
           ./bash-cli.sh bundle app.sh
+          test -x app-bundled.sh || { echo "::error::打包产物不可执行"; exit 1; }
           out=$(./app-bundled.sh hello --name world)
-          echo "$out" | grep -q "hi world" && echo "bundle OK" || { echo "bundle FAILED: $out"; exit 1; }
+          echo "$out" | grep -q "hi world" && echo "bundle OK" || { echo "::error::bundle failed: $out"; exit 1; }
+          # 打包产物应无 ANSI 泄漏到 -h 之外的 stdout（NO_COLOR 支持）
+          NO_COLOR=1 ./app-bundled.sh --help | grep -q $'\033' && { echo "::error::NO_COLOR 未生效"; exit 1; } || true

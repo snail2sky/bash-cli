@@ -1,5 +1,5 @@
 #!/bin/bash
-# bash-cli.sh (v1.1.0)
+# bash-cli.sh (v1.2.0)
 # A robust, modular, and easy-to-use Bash Command Line Interface (CLI) framework (Bash 4.x+ required).
 
 if [[ -z "${BASH_VERSINFO[0]:-}" || "${BASH_VERSINFO[0]}" -lt 4 ]]; then
@@ -32,6 +32,7 @@ CLI_TOOL_NAME="$(basename "$0")" # The name of the main CLI script
 
 # ANSI escape codes for coloring output
 CLI_COLOR_RESET='\033[0m'
+
 CLI_COLOR_RED='\033[0;31m'
 CLI_COLOR_GREEN='\033[0;32m'
 CLI_COLOR_YELLOW='\033[0;33m'
@@ -39,6 +40,13 @@ CLI_COLOR_YELLOW='\033[0;33m'
 CLI_COLOR_BLUE='\033[0;34m'
 CLI_COLOR_CYAN='\033[0;36m'
 CLI_COLOR_BOLD='\033[1m'
+# 遵循 https://no-color.org ：设置了 NO_COLOR（非空）或 CLI_PLAIN=1 时禁用颜色
+if [[ -n "${NO_COLOR:-}" || "${CLI_PLAIN:-0}" == "1" ]]; then
+    CLI_COLOR_RESET=''; CLI_COLOR_RED=''; CLI_COLOR_GREEN=''
+    CLI_COLOR_YELLOW=''; CLI_COLOR_BLUE=''; CLI_COLOR_CYAN=''
+    CLI_COLOR_BOLD=''
+fi
+
 
 # Logging functions
 _bundler_log_error() { echo -e "${CLI_COLOR_RED}Error: $*${CLI_COLOR_RESET}" >&2; }
@@ -51,6 +59,45 @@ _bundler_log_warn() { echo -e "${CLI_COLOR_YELLOW}Warning: $*${CLI_COLOR_RESET}"
 # and explicitly checking file existence.
 # Args: <path> <base_directory_for_resolution> (base_directory should be absolute)
 # Output: Absolute path if file exists, otherwise empty string.
+
+# ── 可观测性 ──────────────────────────────────────────────
+# CLI_LOG_LEVEL: 0=quiet 1=normal(默认) 2=verbose 3=trace
+CLI_LOG_LEVEL="${CLI_LOG_LEVEL:-1}"
+
+_cli_log() { # <级别> <消息...>  输出到 stderr
+    local lvl="$1"; shift
+    (( ${CLI_LOG_LEVEL:-1} >= lvl )) || return 0
+    printf '%s\n' "$*" >&2
+}
+
+# ── i18n（内置中英词表；CLI_LANG 或 LANG 决定，缺省中文）──
+declare -A _CLI_I18N=()
+_cli_i18n_init() {
+    local lang="${CLI_LANG:-${LANG%%.*}}"
+    case "$lang" in
+        en*) _CLI_I18N=([usage]="USAGE:" [description]="DESCRIPTION:" \
+                       [available_commands]="AVAILABLE COMMANDS:" [flags]="FLAGS:" \
+                       [command_options]="COMMAND SPECIFIC OPTIONS:" [no_flags]="  No flags available for this command." \
+                       [required]="(required)" [examples]="EXAMPLES:") ;;
+        *)   _CLI_I18N=([usage]="用法:" [description]="描述:" \
+                       [available_commands]="可用命令:" [flags]="参数:" \
+                       [command_options]="命令专属选项:" [no_flags]="  该命令无参数。" \
+                       [required]="(必填)" [examples]="示例:") ;;
+    esac
+}
+_cli_t() { local k="$1"; printf '%s' "${_CLI_I18N[$k]:-$1}"; }
+_cli_i18n_init
+
+# ── 弃用机制 ──────────────────────────────────────────────
+declare -A _CLI_DEPRECATIONS=()
+cli_deprecate() { # <command> <message>
+    _CLI_DEPRECATIONS["$1"]="$2"
+}
+_cli_check_deprecation() { # <command>
+    local msg="${_CLI_DEPRECATIONS[$1]:-}"
+    [[ -n "$msg" ]] && _cli_log 1 "$(printf '\033[33m[deprecated]\033[0m %s: %s' "$1" "$msg")"
+    return 0
+}
 _bundler_get_abs_path() {
     local target_path="$1"
     local base_dir="$2" # This should already be an absolute physical path
@@ -187,7 +234,8 @@ _bundler_extract_and_queue_content() {
 
     # Now, process the collected sourced files recursively
     local source_resolution_dir
-    source_resolution_dir="$(dirname "$abs_file_path")"
+    source_resolution_dir="${abs_file_path%/*}"   # 纯 bash，免 fork
+    [[ "$source_resolution_dir" == "$abs_file_path" ]] && source_resolution_dir="."
     for sourced_file in "${temp_sourced_files[@]}"; do
         local resolved_source_path=""
         # Handle $(dirname "$0") in source paths. This is a common pattern.
@@ -206,7 +254,8 @@ _bundler_extract_and_queue_content() {
 	fi
 
         # Recursively queue the sourced file. Pass its own directory for its relative sources.
-        if ! _bundler_extract_and_queue_content "$resolved_source_path" "$(dirname "$resolved_source_path")"; then
+        local _rsd="${resolved_source_path%/*}"; [[ "$_rsd" == "$resolved_source_path" ]] && _rsd="."
+        if ! _bundler_extract_and_queue_content "$resolved_source_path" "$_rsd"; then
             _bundler_log_error "Failed to process sourced file '$resolved_source_path'. Aborting bundle."
             return 1
         fi
@@ -340,7 +389,7 @@ cli_display_help() {
     local long_desc="${CLI_COMMAND_LONG_DESCRIPTIONS["$cmd_path"]}"
     local example="${CLI_COMMAND_EXAMPLES["$cmd_path"]}"
 
-    echo -e "${CLI_COLOR_BOLD}USAGE:${CLI_COLOR_RESET}"
+    echo -e "${CLI_COLOR_BOLD}$(_cli_t usage)${CLI_COLOR_RESET}"
     if [[ -n "$example" ]]; then
         echo "  ${example}"
     else
@@ -355,14 +404,14 @@ cli_display_help() {
     echo ""
 
     if [[ -n "$short_desc" && "$cmd_path" != "root" ]]; then
-        echo -e "${CLI_COLOR_BOLD}DESCRIPTION:${CLI_COLOR_RESET}"
+        echo -e "${CLI_COLOR_BOLD}$(_cli_t description)${CLI_COLOR_RESET}"
         _cli_wrap "$short_desc"
         if [[ -n "$long_desc" ]]; then
             _cli_wrap "$long_desc"
         fi
         echo ""
     elif [[ "$cmd_path" == "root" ]]; then
-        echo -e "${CLI_COLOR_BOLD}DESCRIPTION:${CLI_COLOR_RESET}"
+        echo -e "${CLI_COLOR_BOLD}$(_cli_t description)${CLI_COLOR_RESET}"
         _cli_wrap "A powerful, modular, and easy-to-use Bash CLI framework."
         echo ""
     fi
@@ -393,7 +442,7 @@ cli_display_help() {
     fi
 
     if [[ ${#sub_commands[@]} -gt 0 ]]; then
-        echo -e "${CLI_COLOR_BOLD}AVAILABLE COMMANDS:${CLI_COLOR_RESET}"
+        echo -e "${CLI_COLOR_BOLD}$(_cli_t available_commands)${CLI_COLOR_RESET}"
         for sub_cmd in "${sub_commands[@]}"; do
             local sub_cmd_short_desc="${CLI_COMMAND_DESCRIPTIONS["$sub_cmd"]}"
             local display_name="${sub_cmd#"$cmd_path".}" # Remove parent path for display
@@ -407,7 +456,7 @@ cli_display_help() {
     fi
 
     # Flags
-    echo -e "${CLI_COLOR_BOLD}FLAGS:${CLI_COLOR_RESET}"
+    echo -e "${CLI_COLOR_BOLD}$(_cli_t flags)${CLI_COLOR_RESET}"
     local all_flag_keys=() # To store command_path_flag_name keys for sorting
 
     # Collect flags for the current command
@@ -506,16 +555,20 @@ cli_display_help() {
                 fi
             fi
             if [[ "$current_required" == "true" ]]; then
-                printf '      %s(required)%s\n' "$CLI_COLOR_RED" "$CLI_COLOR_RESET"
+                printf '      %s%s%s\n' "$CLI_COLOR_RED" "$(_cli_t required)" "$CLI_COLOR_RESET"
             fi
         done
     else
-        echo "  No flags available for this command."
+        printf '%s\n' "$(_cli_t no_flags)"
     fi
     echo ""
 }
 
 
+
+# 退出码契约: 0=成功 2=用法错误 3=配置错误 4=运行时错误 5=内部错误
+# shellcheck disable=SC2034  # 退出码契约: 对外提供，供调用方判断
+readonly CLI_EX_OK=0 CLI_EX_USAGE=2 CLI_EX_CONFIG=3 CLI_EX_RUNTIME=4 CLI_EX_INTERNAL=5
 
 # 供未知命令提示用：在已注册命令里找最接近的一个（前缀包含 或 编辑距离<=2）
 _cli_similar_commands() {
@@ -672,7 +725,7 @@ _cli_parse_args() {
             fi
             if [[ "${CLI_STRICT:-0}" == "1" ]]; then
                 cli_display_help "root"
-                exit 1
+                exit "$CLI_EX_USAGE"
             fi
         fi
     fi
@@ -772,13 +825,13 @@ _cli_parse_args() {
             if [[ -z "$flag_type" ]]; then
                 echo -e "${CLI_COLOR_RED}Error: Unknown flag: --${original_flag_name}${CLI_COLOR_RESET}" >&2
                 cli_display_help "$CLI_CURRENT_COMMAND"
-                exit 1
+                exit "$CLI_EX_USAGE"
             fi
 
             if [[ "$flag_type" == "bool" ]]; then
                 if [[ -n "$flag_value" && "$flag_value" != "true" && "$flag_value" != "false" ]]; then
                     echo -e "${CLI_COLOR_RED}Error: Invalid value for boolean flag --${flag_name}. Expected 'true' or 'false'.${CLI_COLOR_RESET}" >&2
-                    exit 1
+                    exit "$CLI_EX_USAGE"
                 fi
                 CLI_PARSED_FLAGS["${CLI_CURRENT_COMMAND}_${flag_name}"]="${flag_value:-true}" # Default to true if no value provided
             else # string type
@@ -792,7 +845,7 @@ _cli_parse_args() {
                     else
                         echo -e "${CLI_COLOR_RED}Error: Flag '--${flag_name}' requires a value.${CLI_COLOR_RESET}" >&2
                         cli_display_help "$CLI_CURRENT_COMMAND"
-                        exit 1
+                        exit "$CLI_EX_USAGE"
                     fi
                 fi
             fi
@@ -846,7 +899,7 @@ _cli_parse_args() {
                 if [[ -z "$found_flag_name" ]]; then
                     echo -e "${CLI_COLOR_RED}Error: Unknown short flag: -${char}${CLI_COLOR_RESET}" >&2
                     cli_display_help "$CLI_CURRENT_COMMAND"
-                    exit 1
+                    exit "$CLI_EX_USAGE"
                 fi
 
                 if [[ "$found_flag_type" == "bool" ]]; then
@@ -864,7 +917,7 @@ _cli_parse_args() {
                     else
                         echo -e "${CLI_COLOR_RED}Error: Flag '-${char}' requires a value.${CLI_COLOR_RESET}" >&2
                         cli_display_help "$CLI_CURRENT_COMMAND"
-                        exit 1
+                        exit "$CLI_EX_USAGE"
                     fi
                 fi
             done
@@ -921,7 +974,7 @@ _cli_apply_defaults_and_validate() {
             if [[ -z "${CLI_PARSED_FLAGS["$full_flag_key"]}" ]]; then
                 echo -e "${CLI_COLOR_RED}Error: Required flag --${original_flag_name} not set for command context '${cmd_path}'.${CLI_COLOR_RESET}" >&2
                 cli_display_help "$cmd_path"
-                exit 1
+                exit "$CLI_EX_USAGE"
             fi
         fi
     done
@@ -932,6 +985,19 @@ _cli_apply_defaults_and_validate() {
 cli_run() {
     cli_reset
     _cli_parse_args "$@"
+
+    # 可观测性：把全局 flag 映射为日志级别；--trace 打开 set -x
+    if [[ "$(cli_get_global_flag quiet)" == "true" ]]; then
+        CLI_LOG_LEVEL=0
+    elif [[ "$(cli_get_global_flag verbose)" == "true" ]]; then
+        CLI_LOG_LEVEL=2
+    fi
+    if [[ "$(cli_get_global_flag trace)" == "true" ]]; then
+        CLI_LOG_LEVEL=3
+        set -x
+    fi
+    # 弃用提示
+    _cli_check_deprecation "$CLI_CURRENT_COMMAND"
     _cli_apply_defaults_and_validate
 
     local func_to_execute="${CLI_COMMANDS["$CLI_CURRENT_COMMAND"]}"
@@ -950,20 +1016,20 @@ cli_run() {
 
 # Displays help for the bash-cli.sh generator itself.
 _cli_generator_display_help() {
-    echo -e "${CLI_COLOR_BOLD}Usage: bash-cli.sh <command> [options]${CLI_COLOR_RESET}"
+    echo -e "${CLI_COLOR_BOLD}Usage: ${CLI_COLOR_BLUE}bash-cli.sh${CLI_COLOR_BOLD} <command> [options]${CLI_COLOR_RESET}"
     echo ""
-    echo -e "${CLI_COLOR_BOLD}DESCRIPTION:${CLI_COLOR_RESET}"
+    echo -e "${CLI_COLOR_BOLD}$(_cli_t description)${CLI_COLOR_RESET}"
     echo "  A command-line tool for generating Bash CLI projects and commands."
     echo ""
-    echo -e "${CLI_COLOR_BOLD}AVAILABLE COMMANDS:${CLI_COLOR_RESET}"
+    echo -e "${CLI_COLOR_BOLD}$(_cli_t available_commands)${CLI_COLOR_RESET}"
     printf "  %-20s %s\n" "init <main_script_name>" "Initializes a new Bash CLI project."
     printf "  %-20s %s\n" "add <command_path>" "Generates a new command boilerplate."
     printf "  %-25s %s\n" "bundle <main_script_name>" "The path to your main CLI script (e.g., './mycli.sh')."
     echo ""
-    echo -e "${CLI_COLOR_BOLD}FLAGS:${CLI_COLOR_RESET}"
+    echo -e "${CLI_COLOR_BOLD}$(_cli_t flags)${CLI_COLOR_RESET}"
     printf "  %-25s %s\n" "    -h, --help" "Show help for generator command."
     echo ""
-    echo -e "${CLI_COLOR_BOLD}COMMAND SPECIFIC OPTIONS:${CLI_COLOR_RESET}"
+    echo -e "${CLI_COLOR_BOLD}$(_cli_t command_options)${CLI_COLOR_RESET}"
     echo "  init options:"
     printf "    %-25s %s\n" "--commands-dir <dir>" "Specify the directory for command files (default: commands)."
     echo ""
@@ -1068,7 +1134,8 @@ _cli_generator_bundle() {
     # Use $BASH_SOURCE[0] to get the path to the currently executing script.
     local bundler_script_path="${BASH_SOURCE[0]}"
     local bundler_script_dir
-    bundler_script_dir="$(dirname "$(_bundler_get_abs_path "$bundler_script_path" "$current_working_dir")")" # Get absolute physical directory of this bundler script
+    bundler_script_dir="$(_bundler_get_abs_path "$bundler_script_path" "$current_working_dir")" # 绝对路径
+    bundler_script_dir="${bundler_script_dir%/*}"
     if [[ -z "$bundler_script_dir" ]]; then
         _bundler_log_error "Could not determine bundler script's directory. Cannot locate 'bash-cli.sh'."
         return 1
@@ -1083,7 +1150,12 @@ _cli_generator_bundle() {
 
 
     # --- Step 1: Write initial shebang and header ---
-    exec 3>"$output_file" || { _bundler_log_error "Could not open output file '$output_file' for writing."; return 1; }
+    # 原子写入：先写临时文件，成功后 mv 替换（中断不留半成品）
+    local _tmp_out
+    _tmp_out="$(mktemp "${output_file}.XXXXXX")" || { _bundler_log_error "无法创建临时文件"; return 1; }
+    cleanup_bundle() { [[ -f "$_tmp_out" ]] && rm -f "$_tmp_out"; }
+    trap cleanup_bundle RETURN
+    exec 3>"$_tmp_out" || { _bundler_log_error "Could not open output file '$output_file' for writing."; return 1; }
 
     if [[ "$keep_shebang" == "true" ]]; then
         local main_shebang_line=""
@@ -1129,7 +1201,7 @@ _cli_generator_bundle() {
     # This populates _BUNDLER_CONTENT_QUEUE with files in dependency order.
     _bundler_log_info "Scanning main script and its dependencies..."
     local main_script_dir
-    main_script_dir="$(dirname "$main_script_abs_path")"
+    main_script_dir="${main_script_abs_path%/*}"
     if ! _bundler_extract_and_queue_content "$main_script_abs_path" "$main_script_dir" "true"; then
         _bundler_log_error "Bundling failed during dependency scanning."
         exec 3>&- # Close file descriptor
@@ -1184,7 +1256,9 @@ _cli_generator_bundle() {
     fi
 
     exec 3>&- # Close output file descriptor
-    chmod +x "$output_file" # Make the bundled script executable
+    # 原子落盘：临时文件加可执行位后 mv 替换（中断不留半成品，权限正确）
+    chmod +x "$_tmp_out"
+    mv -f "$_tmp_out" "$output_file"
 
     _bundler_log_success "Bundling complete: '${output_file}'"
     return 0
@@ -1194,7 +1268,7 @@ _cli_generator_bundle() {
 _bundler_display_help_message() {
     echo -e "${CLI_COLOR_BOLD}Usage: $(basename "$0") <main_script_name> [options]${CLI_COLOR_RESET}"
     echo ""
-    echo -e "${CLI_COLOR_BOLD}DESCRIPTION:${CLI_COLOR_RESET}"
+    echo -e "${CLI_COLOR_BOLD}$(_cli_t description)${CLI_COLOR_RESET}"
     echo "  Bundles a Bash CLI main script and all its 'source'd dependencies into a single, standalone executable."
     echo ""
     echo -e "${CLI_COLOR_BOLD}ARGUMENTS:${CLI_COLOR_RESET}"
@@ -1237,7 +1311,7 @@ _cli_generator_init() {
                 ;;
             -*) # Unknown flag for init command
                 echo -e "${CLI_COLOR_RED}Error: Unknown flag for 'init' command: $1${CLI_COLOR_RESET}" >&2
-                exit 1
+                exit "$CLI_EX_USAGE"
                 ;;
             *) # Positional argument
                 parsed_positional_init+=("$1")
@@ -1362,7 +1436,7 @@ _cli_generator_add() {
                 ;;
             -*) # Unknown flag for add command
                 echo -e "${CLI_COLOR_RED}Error: Unknown flag for 'add' command: $1${CLI_COLOR_RESET}" >&2
-                exit 1
+                exit "$CLI_EX_USAGE"
                 ;;
             *) # Positional argument
                 parsed_positional_add+=("$1")
@@ -1532,6 +1606,11 @@ cli_register_global_flag \
     "Show help for command." \
     "bool" \
     "false"
+
+# 全局可观测性 flags（-v/--verbose、-q/--quiet、--trace）
+cli_register_global_flag "verbose" "v" "false" "Verbose output (stderr)." "bool" "false"
+cli_register_global_flag "quiet"   "q" "false" "Suppress non-error output." "bool" "false"
+cli_register_global_flag "trace"   ""  "false" "Enable shell trace (set -x, stderr)." "bool" "false"
 
 # If this script is sourced, the framework functions are available for the main CLI script.
 # No further action needed here, as cli_run will be called by the main script.

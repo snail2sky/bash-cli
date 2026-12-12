@@ -139,19 +139,19 @@ assert_contains "$OUT" "mode=[normal]" "未指定走默认值"
 # ============ 6. 错误处理 ============
 begin "错误处理"
 run OUT bash -c "cd '$P' && ./app.sh greet"
-assert_rc 1 "$RUN_RC" "缺必填 → rc1"
+assert_rc 2 "$RUN_RC" "缺必填 → rc2(用法错误)"
 assert_contains "$(echo "$OUT" | strip_ansi)" "Required flag" "缺必填有提示"
 
 run OUT bash -c "cd '$P' && ./app.sh greet --name alice --bogus x"
-assert_rc 1 "$RUN_RC" "未知 flag → rc1"
+assert_rc 2 "$RUN_RC" "未知 flag → rc2(用法错误)"
 assert_contains "$(echo "$OUT" | strip_ansi)" "Unknown flag" "未知 flag 提示"
 
 run OUT bash -c "cd '$P' && ./app.sh greet --name"
-assert_rc 1 "$RUN_RC" "flag 缺值 → rc1"
+assert_rc 2 "$RUN_RC" "flag 缺值 → rc2(用法错误)"
 assert_contains "$(echo "$OUT" | strip_ansi)" "requires a value" "缺值提示"
 
 run OUT bash -c "cd '$P' && ./app.sh greet --name alice --force=maybe"
-assert_rc 1 "$RUN_RC" "bool 非法值 → rc1"
+assert_rc 2 "$RUN_RC" "bool 非法值 → rc2(用法错误)"
 
 # ============ 7. 位置参数 / -- 分隔 ============
 begin "位置参数"
@@ -187,14 +187,14 @@ begin "未知命令"
 run OUT bash -c "cd '$P' && ./app.sh gret"
 assert_contains "$(echo "$OUT" | strip_ansi)" "Did you mean 'greet'" "typo 给出建议"
 run OUT bash -c "cd '$P' && CLI_STRICT=1 ./app.sh gret"
-assert_rc 1 "$RUN_RC" "CLI_STRICT=1 未知命令 rc1"
+assert_rc 2 "$RUN_RC" "CLI_STRICT=1 未知命令 rc2(用法错误)"
 run OUT bash -c "cd '$P' && ./app.sh notes.txt"
 assert_contains "$(echo "$OUT" | strip_ansi)" "Unexpected positional" "普通位置参数不误报建议"
 
 # ============ 12. bundle 打包一致性（关键回归） ============
 begin "bundle 打包"
 run OUT bash -c "cd '$P' && ./bash-cli.sh bundle app.sh"
-BUNDLE="$(ls "$P"/*bundled*.sh 2>/dev/null | head -1)"
+BUNDLE="$(find "$P" -maxdepth 1 -name '*bundled*.sh' -print -quit 2>/dev/null)"
 [[ -n "$BUNDLE" ]]; ok
 chmod +x "$BUNDLE" 2>/dev/null
 
@@ -205,7 +205,7 @@ assert_contains "$OUT" "force=[true]" "打包版布尔flag解析"
 run OUT bash -c "cd '$P' && ./$(basename "$BUNDLE") greet -n=bob"
 assert_contains "$OUT" "name=[bob]" "打包版短flag等号解析"
 run OUT bash -c "cd '$P' && ./$(basename "$BUNDLE") greet"
-assert_rc 1 "$RUN_RC" "打包版缺必填 rc1"
+assert_rc 2 "$RUN_RC" "打包版缺必填 rc2(用法错误)"
 run OUT bash -c "cd '$P' && ./$(basename "$BUNDLE") user.add"
 assert_contains "$OUT" "user.add ran" "打包版子命令分发"
 run OUT bash -c "cd '$P' && ./$(basename "$BUNDLE") help greet"
@@ -249,6 +249,45 @@ begin "语法检查"
 for f in "$FRAMEWORK" "$ROOT_DIR/tests/run-tests.sh"; do
     bash -n "$f"; assert_rc 0 "$?" "bash -n $(basename "$f")"
 done
+
+
+# ============ 15. 退出码契约 / NO_COLOR ============
+begin "退出码契约"
+run OUT bash -c "cd '$P' && ./app.sh greet --bogus"
+assert_rc 2 "$RUN_RC" "用法错误统一 rc=2"
+run OUT bash -c "cd '$P' && ./app.sh greet --name a"
+assert_rc 0 "$RUN_RC" "成功 rc=0"
+
+begin "NO_COLOR"
+run OUT bash -c "cd '$P' && NO_COLOR=1 ./app.sh greet --help"
+assert_not_contains "$OUT" $'\033[' "NO_COLOR=1 时不输出 ANSI 颜色码"
+run OUT bash -c "cd '$P' && ./app.sh greet --help"
+assert_contains "$OUT" $'\033[' "默认输出彩色（未设置 NO_COLOR）"
+
+
+# ============ 16. Golden-file 契约测试（帮助输出快照）============
+begin "golden 快照"
+GOLDEN_DIR="$ROOT_DIR/tests/golden"
+golden_check() { # <快照名> <命令...>
+    local name="$1"; shift
+    local actual
+    actual="$("$@" 2>&1 | strip_ansi)"
+    local file="$GOLDEN_DIR/$name.txt"
+    if [[ "${GOLDEN_UPDATE:-0}" == "1" ]]; then
+        printf '%s\n' "$actual" > "$file"; ok; return
+    fi
+    if [[ ! -f "$file" ]]; then nok "缺少快照 $name.txt（用 GOLDEN_UPDATE=1 生成）"; return; fi
+    if [[ "$actual" == "$(cat "$file")" ]]; then ok
+    else
+        nok "快照不一致: $name.txt"
+        diff <(printf '%s\n' "$actual") "$file" | head -5
+    fi
+}
+golden_check "generator-help" bash "$FRAMEWORK" --help
+run OUT bash -c "cd '$P' && NO_COLOR=1 ./app.sh --help"
+assert_contains "$OUT" "AVAILABLE COMMANDS" "root 帮助含命令表（NO_COLOR）"
+golden_check "app-root-help" env NO_COLOR=1 bash -c "cd '$P' && ./app.sh --help"
+golden_check "app-greet-help" env NO_COLOR=1 bash -c "cd '$P' && ./app.sh greet --help"
 
 # ============ 汇总 ============
 TOTAL=$((PASS + FAIL))

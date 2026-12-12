@@ -1,0 +1,25 @@
+Usage: bash-cli.sh <command> [options]
+
+DESCRIPTION:
+  A command-line tool for generating Bash CLI projects and commands.
+
+AVAILABLE COMMANDS:
+  init <main_script_name> Initializes a new Bash CLI project.
+  add <command_path>   Generates a new command boilerplate.
+  bundle <main_script_name> The path to your main CLI script (e.g., './mycli.sh').
+
+FLAGS:
+      -h, --help            Show help for generator command.
+
+COMMAND SPECIFIC OPTIONS:
+  init options:
+    --commands-dir <dir>      Specify the directory for command files (default: commands).
+
+  add options:
+    --commands-dir <dir>      Specify the directory for command files (default: commands).
+    --main-script <path>      Specify the main CLI script to update (default: auto-detected).
+
+  bundle options:
+    --output <file>           Specify the output bundled file name (default: <main_script_name>-bundled.sh).
+    --keep-shebang            Keep the shebang (#!/bin/bash) from the main script in the bundled output.
+    -h, --help                Show this help message.

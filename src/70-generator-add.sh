@@ -1,0 +1,328 @@
+_cli_generator_init() {
+    local main_script_name=""
+    local commands_dir="commands"
+
+    local parsed_positional_init=() # For parsing positional args specific to init
+
+    # Parse arguments for init command
+    while (( "$#" )); do
+        case "$1" in
+            --commands-dir)
+                if [[ "$2" ]]; then
+                    commands_dir="$2"
+                    shift 2
+                else
+                    echo -e "${CLI_COLOR_RED}Error: --commands-dir requires an argument.${CLI_COLOR_RESET}" >&2
+                    exit 1
+                fi
+                ;;
+            -h|--help)
+                _cli_generator_display_help
+                exit 0
+                ;;
+            -*) # Unknown flag for init command
+                echo -e "${CLI_COLOR_RED}Error: Unknown flag for 'init' command: $1${CLI_COLOR_RESET}" >&2
+                exit "$CLI_EX_USAGE"
+                ;;
+            *) # Positional argument
+                parsed_positional_init+=("$1")
+                shift
+                ;;
+        esac
+    done
+
+    if [[ "${#parsed_positional_init[@]}" -gt 1 ]]; then
+        echo -e "${CLI_COLOR_RED}Error: Too many positional arguments for 'init' command. Expected: <main_script_name>${CLI_COLOR_RESET}" >&2
+        _cli_generator_display_help
+        exit 1
+    fi
+    main_script_name="${parsed_positional_init[0]}"
+
+    if [[ -z "$main_script_name" ]]; then
+        echo -e "${CLI_COLOR_RED}Error: 'init' command requires <main_script_name>.${CLI_COLOR_RESET}" >&2
+        _cli_generator_display_help
+        exit 1
+    fi
+
+    mkdir -p "$commands_dir"
+
+    # Create main CLI script
+    cat << EOF > "$main_script_name"
+#!/bin/bash
+# Main CLI script for ${main_script_name}
+
+# Ensure Bash 4.x+ for associative arrays
+if [[ -z "\${BASH_VERSINFO}" || "\${BASH_VERSINFO[0]}" -lt 4 ]]; then
+    echo "Error: This CLI requires Bash 4.x or higher." >&2
+    exit 1
+fi
+
+# Include the bash-cli.sh framework
+source "\$(dirname "\$0")/bash-cli.sh"
+
+# Register global flags (e.g., verbose)
+cli_register_global_flag \\
+    "verbose" \\
+    "v" \\
+    "false" \\
+    "Enable verbose output." \\
+    "bool" \\
+    "false"
+
+# Source command files (root command should be sourced first for default behavior)
+source "\$(dirname "\$0")/${commands_dir}/root.sh"
+
+# !!! IMPORTANT: Source your additional command files here !!!
+# Example: source "\$(dirname "\$0")/${commands_dir}/user.sh"
+# Example: source "\$(dirname "\$0")/${commands_dir}/user.add.sh" # New style for sub-commands
+
+
+# Run the CLI
+cli_run "\$@"
+EOF
+    chmod +x "$main_script_name"
+    echo -e "${CLI_COLOR_GREEN}Created main CLI script: ${main_script_name}${CLI_COLOR_RESET}"
+
+    # Create root command file
+    cat << EOF > "${commands_dir}/root.sh"
+#!/bin/bash
+
+# Root command function, executed when no specific command is provided.
+cli_root_func() {
+    # If no command is provided, or help is requested without a specific target,
+    # this function will be called.
+    # The framework handles positional arguments being passed here if they are not
+    # flags or command names.
+    if [[ "\${#CLI_POSITIONAL_ARGS[@]}" -gt 0 ]]; then
+        echo -e "${CLI_COLOR_YELLOW}Warning: Unexpected positional arguments for root command: \${CLI_POSITIONAL_ARGS[@]}${CLI_COLOR_RESET}" >&2
+    fi
+    cli_display_help "root"
+}
+
+# Register the root command.
+# An empty string "" for command path indicates the root command.
+cli_register_command \\
+    "" \\
+    "cli_root_func" \\
+    "Display help information." \\
+    "This is the default command, displaying overall help when no command is specified." \\
+    "\${CLI_TOOL_NAME} [command] [flags]"
+EOF
+    echo -e "${CLI_COLOR_GREEN}Created root command: ${commands_dir}/root.sh${CLI_COLOR_RESET}"
+}
+
+# Add command for bash-cli.sh itself.
+# Args: <command_path> [--commands-dir <dir>] [--main-script <script_path>]
+_cli_generator_add() {
+    local command_path=""
+    local commands_dir="commands"
+    local main_script_path=""
+
+    local parsed_positional_add=()
+
+    # Parse arguments for add command
+    while (( "$#" )); do
+        case "$1" in
+            --commands-dir)
+                if [[ "$2" ]]; then
+                    commands_dir="$2"
+                    shift 2
+                else
+                    echo -e "${CLI_COLOR_RED}Error: --commands-dir requires an argument.${CLI_COLOR_RESET}" >&2
+                    exit 1
+                fi
+                ;;
+            --main-script)
+                if [[ "$2" ]]; then
+                    main_script_path="$2"
+                    shift 2
+                else
+                    echo -e "${CLI_COLOR_RED}Error: --main-script requires an argument.${CLI_COLOR_RESET}" >&2
+                    exit 1
+                fi
+                ;;
+            -h|--help)
+                _cli_generator_display_help
+                exit 0
+                ;;
+            -*) # Unknown flag for add command
+                echo -e "${CLI_COLOR_RED}Error: Unknown flag for 'add' command: $1${CLI_COLOR_RESET}" >&2
+                exit "$CLI_EX_USAGE"
+                ;;
+            *) # Positional argument
+                parsed_positional_add+=("$1")
+                shift
+                ;;
+        esac
+    done
+
+    if [[ "${#parsed_positional_add[@]}" -gt 1 ]]; then
+        echo -e "${CLI_COLOR_RED}Error: Too many positional arguments for 'add' command. Expected: <command_path>${CLI_COLOR_RESET}" >&2
+        _cli_generator_display_help
+        exit 1
+    fi
+    command_path="${parsed_positional_add[0]}"
+
+    if [[ -z "$command_path" ]]; then
+        echo -e "${CLI_COLOR_RED}Error: 'add' command requires <command_path>.${CLI_COLOR_RESET}" >&2
+        _cli_generator_display_help
+        exit 1
+    fi
+
+    # Auto-detect main_script_path if not provided
+    if [[ -z "$main_script_path" ]]; then
+        local candidate_scripts=()
+        for script in *.sh; do
+            if [[ -f "$script" ]] && grep -q "cli_run \"\$@\"" "$script" 2>/dev/null; then
+                candidate_scripts+=("$script")
+            fi
+        done
+
+        if [[ "${#candidate_scripts[@]}" -eq 1 ]]; then
+            main_script_path="${candidate_scripts[0]}"
+            echo -e "${CLI_COLOR_GREEN}Auto-detected main script: ${main_script_path}${CLI_COLOR_RESET}"
+        elif [[ "${#candidate_scripts[@]}" -gt 1 ]]; then
+            echo -e "${CLI_COLOR_YELLOW}Warning: Multiple potential main scripts found:${CLI_COLOR_RESET}" >&2
+            for s in "${candidate_scripts[@]}"; do echo "  - $s" >&2; done
+            echo -e "${CLI_COLOR_YELLOW}Please specify the correct main script using --main-script <path>. Skipping main script update.${CLI_COLOR_RESET}" >&2
+            main_script_path="" # Prevent update
+        else
+            echo -e "${CLI_COLOR_YELLOW}Warning: No main CLI script containing 'cli_run \"\$@\"' found in current directory. Skipping main script update.${CLI_COLOR_RESET}" >&2
+            main_script_path="" # Prevent update
+        fi
+    fi
+
+    # For user.add, the file will be commands/user.add.sh, no subdirectories
+    local command_file="${commands_dir}/${command_path}.sh"
+    mkdir -p "$(dirname "$command_file")" # Ensures 'commands/' exists
+
+    local func_name="cli_${command_path//./_}_func" # Replace dots with underscores for function name
+    local example_placeholder="\${CLI_TOOL_NAME} ${command_path}"
+
+    cat << EOF > "$command_file"
+#!/bin/bash
+
+# Function for the '${command_path}' command.
+${func_name}() {
+    echo "Executing command: ${command_path}"
+    echo "Positional arguments: \$@"
+
+    # Example of accessing a global flag
+    # local verbose_global=\$(cli_get_global_flag "verbose")
+    # if [[ "\$verbose_global" == "true" ]]; then
+    #     echo "Verbose output enabled."
+    # fi
+}
+
+# Register the '${command_path}' command.
+cli_register_command \\
+    "${command_path}" \\
+    "${func_name}" \\
+    "A short description for ${command_path}." \\
+    "A longer description for the ${command_path} command." \\
+    "${example_placeholder}"
+
+# Example of registering a local flag for '${command_path}'
+# cli_register_flag \\
+#     "${command_path}" \\
+#     "example-flag" \\
+#     "e" \\
+#     "default-value" \\
+#     "An example string flag." \\
+#     "string" \\
+#     "false"
+EOF
+    echo -e "${CLI_COLOR_GREEN}Generated command file: ${command_file}${CLI_COLOR_RESET}"
+
+    if [[ -n "$main_script_path" ]]; then
+        local relative_path_from_main
+        relative_path_from_main="$(realpath --relative-to="$(dirname "$main_script_path")" "$command_file")"
+        local source_line="source \"\$(dirname \"\$0\")/${relative_path_from_main}\""
+
+        # Check if the source line exists, ignoring lines that are comments
+        # Using awk to check for the line, and if it's not present or is commented out, insert it.
+        # This awk specifically checks for the exact source line, not just a pattern.
+        local should_insert=true
+        if awk -v s_line_to_check="$source_line" '
+            /^[^#]*source "/ && index($0, s_line_to_check) { found_uncommented = 1; exit }
+            END { exit !found_uncommented }
+        ' "$main_script_path"; then
+            should_insert=false
+        fi
+
+        if $should_insert; then
+            awk -v source_line="$source_line" -v source_marker_regex="^# Example: source.*New style for sub-commands$" '
+                { print }
+                $0 ~ source_marker_regex && !inserted {
+                    print source_line;
+                    inserted=1;
+                }
+            ' "$main_script_path" > "${main_script_path}.tmp" && \
+            mv "${main_script_path}.tmp" "$main_script_path" && \
+            chmod +x "$main_script_path" # Ensure execute permission is restored
+
+            echo -e "${CLI_COLOR_GREEN}Added source line to ${main_script_path}: ${source_line}${CLI_COLOR_RESET}"
+        else
+            echo -e "${CLI_COLOR_YELLOW}Source line already exists in ${main_script_path}. Skipping.${CLI_COLOR_RESET}"
+        fi
+    fi
+}
+
+# --- Main Logic for bash-cli.sh itself ---
+
+# If bash-cli.sh is executed directly, it acts as the code generator.
+if [[ "$(basename "$0")" == "bash-cli.sh" ]]; then
+    if [[ "$#" -eq 0 ]]; then
+        _cli_generator_display_help
+        exit 0
+    fi
+
+    command="$1"
+    shift
+
+    # Check for help flag for the generator itself
+    if [[ "$command" == "-h" || "$command" == "--help" ]]; then
+        _cli_generator_display_help
+        exit 0
+    fi
+
+    case "$command" in
+        init)
+            _cli_generator_init "$@"
+            ;;
+        add)
+            _cli_generator_add "$@"
+            ;;
+        bundle)
+            _cli_generator_bundle "$@"
+	    ;;
+        *)
+            echo -e "${CLI_COLOR_RED}Error: Unknown generator command: '$command'${CLI_COLOR_RESET}" >&2
+            echo "Use 'bash-cli.sh init' or 'bash-cli.sh add'."
+            echo "For general help: 'bash-cli.sh --help'"
+            exit 1
+            ;;
+    esac
+    exit 0
+fi
+
+# --- Framework Initialization for Sourced Context ---
+
+# Register the global --help flag
+# This must be registered early, before cli_run is called in the main script.
+cli_register_global_flag \
+    "help" \
+    "h" \
+    "false" \
+    "Show help for command." \
+    "bool" \
+    "false"
+
+# 全局可观测性 flags（-v/--verbose、-q/--quiet、--trace）
+cli_register_global_flag "verbose" "v" "false" "Verbose output (stderr)." "bool" "false"
+cli_register_global_flag "quiet"   "q" "false" "Suppress non-error output." "bool" "false"
+cli_register_global_flag "trace"   ""  "false" "Enable shell trace (set -x, stderr)." "bool" "false"
+
+# If this script is sourced, the framework functions are available for the main CLI script.
+# No further action needed here, as cli_run will be called by the main script.
+

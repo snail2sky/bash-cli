@@ -291,3 +291,54 @@ CI（GitHub Actions）：`bash -n` + `shellcheck(错误级阻塞)` + 56 项测�
 
 ### 安全默认
 未知命令默认仅告警（兼容"根命令接收位置参数"的场景）；脚本化场景建议 `export CLI_STRICT=1`，让拼写错误以 rc=1 失败。
+
+---
+
+## 🏢 企业级工程结构（v1.2.0）
+
+```
+src/            # 源码模块（只改这里）
+  00-init.sh      # 版本/颜色/NO_COLOR/全局数组
+  10-log.sh       # 日志级别 / i18n 词表 / 弃用机制
+  20-bundler.sh   # 路径解析与内容提取
+  30-core.sh      # 命令与 flag 注册、取值 API
+  40-help.sh      # 帮助渲染（宽度自适应）
+  50-parse.sh     # 参数解析 / 校验 / cli_run
+  60-generator.sh # 生成器帮助 / bundle
+  70-generator-add.sh # init / add / 主分发
+build.sh        # src/ → bash-cli.sh（单文件产物）
+bash-cli.sh     # ⚠️ 构建产物，勿手改（CI 校验同步）
+tests/          # 64 项断言 + 性能基准 + golden 快照
+```
+
+### 开发与发布
+```bash
+./build.sh                      # 重建单文件产物
+bash tests/run-tests.sh         # 功能测试
+bash tests/bench.sh             # 性能门禁（BENCH_LIMIT_MS 可调）
+GOLDEN_UPDATE=1 bash tests/run-tests.sh   # 帮助文本变更后更新快照
+git tag v1.2.0 && git push --tags          # 触发 Release（产物+sha256+tar.gz）
+```
+
+### 退出码契约
+| 码 | 含义 |
+|---|---|
+| 0 | 成功 |
+| 2 | 用法错误（未知 flag/命令、缺必填、缺值、非法 bool）|
+| 3 | 配置错误 |
+| 4 | 运行时错误 |
+| 5 | 内部错误 |
+
+### 可观测性
+```bash
+mycli -v ...        # CLI_LOG_LEVEL=2
+mycli -q ...        # CLI_LOG_LEVEL=0
+mycli --trace ...   # set -x
+CLI_LANG=en mycli --help   # 英文帮助
+NO_COLOR=1 mycli --help    # 无颜色
+```
+
+### 兼容性
+- Bash **4.0+**（Linux 默认可用；Termux `pkg install bash`；macOS 需 `brew install bash`）
+- CI 覆盖 **ubuntu / macOS / alpine(busybox)**；busybox 下缺失的 `realpath` 有纯 bash 兜底
+- 许可：**MIT**

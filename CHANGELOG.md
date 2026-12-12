@@ -1,5 +1,31 @@
 # Changelog
 
+## v1.2.0 (2026-12) — 企业级工程化
+### 架构
+- **源码模块化 + 构建拼接**：`src/*.sh` → `./build.sh` → `bash-cli.sh`（单文件分发产物，逐字节等价）。
+  CI 增加 `build-check`：产物与 src 不同步即失败。开发期可读可测，分发期仍 `curl` 单文件即用。
+- **退出码契约**：`CLI_EX_OK=0 / USAGE=2 / CONFIG=3 / RUNTIME=4 / INTERNAL=5`；所有用法错误统一 rc=2。
+
+### 健壮性
+- **原子写入**：bundler 输出改为 `mktemp` + `chmod` + `mv`，中断不留半成品。
+- **性能**：消灭 `dirname`/`basename`/`sed` 子进程（外部命令调用 ~70 → ~10）；新增 `tests/bench.sh` 基准与 CI 门禁（阈值可配 `BENCH_LIMIT_MS`）。
+- **NO_COLOR / CLI_PLAIN**：遵循 no-color.org，CI 截图/日志友好。
+- `cli_reset()`：多次 `cli_run` 不串味；flag 索引查找 O(1)。
+
+### 可观测性 / 弃用
+- 全局 flag：`-v/--verbose`、`-q/--quiet`、`--trace`（`set -x`），`CLI_LOG_LEVEL` 0-3。
+- `cli_deprecate <command> <msg>`：命令弃用告警。
+
+### i18n
+- 帮助标题/错误提示支持中英（`CLI_LANG=en` 或按 `LANG` 自动，缺省中文）。
+
+### 工程基建
+- **CI 矩阵**：ubuntu(bash5) / macOS(brew bash5) / **alpine(busybox 环境)** × 语法 + shellcheck(错误级阻塞) + 64 项测试 + bench + bundle 冒烟。
+- **Release**：打 `v*` tag 自动产出 `bash-cli.sh` + `sha256` + `tar.gz`。
+- **Golden-file 契约测试**：帮助输出快照（`GOLDEN_UPDATE=1` 更新）。
+- 治理：`SECURITY.md`、`CONTRIBUTING.md`（要求只改 src + `git commit -s`）、Issue/PR 模板。
+- **许可 GPL-3.0 → MIT**。
+
 ## v1.1.0 (2026-12)
 ### 修复
 - **全局 flag 可出现在命令前后任意位置**：两遍解析重构（第一遍记录命令段下标，第二遍从 argv[0] 起完整扫描）。此前 `cli --verbose run ...` 会报 `Unknown flag`。

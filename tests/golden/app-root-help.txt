@@ -1,0 +1,20 @@
+USAGE:
+  app.sh [command] [flags]
+
+DESCRIPTION:
+  A powerful, modular, and easy-to-use Bash CLI framework.
+
+AVAILABLE COMMANDS:
+  fail                 失败
+  greet                打招呼
+  user                 A short description for user.
+
+FLAGS:
+      -h, --help            Show help for command.
+      (default: disabled)
+      -q, --quiet           Suppress non-error output.
+      (default: disabled)
+          --trace           Enable shell trace (set -x, stderr).
+      (default: disabled)
+      -v, --verbose         Enable verbose output.
+      (default: disabled)
