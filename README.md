@@ -281,3 +281,13 @@ bash tests/run-tests.sh      # 本地，零依赖
 **bundle 打包一致性**、打包版路径无关性、退出码透传、语法检查。
 
 CI（GitHub Actions）：`bash -n` + `shellcheck(错误级阻塞)` + 56 项测试 + bundle 端到端冒烟。
+
+### 运行环境要求
+- **Bash 4.0+**（使用关联数组）。macOS 自带 bash 3.2 无法运行，请 `brew install bash` 后用 `/usr/local/bin/bash` 执行，或 `#!/usr/bin/env bash` 指向新版本。
+- Linux 发行版默认可用；Termux（Android）需 `pkg install bash`。
+
+### 状态隔离与多次调用
+`cli_run` 内置 `cli_reset()`：同一进程内多次调用（如测试、嵌套脚本）不会残留上一次的 flag/位置参数状态。
+
+### 安全默认
+未知命令默认仅告警（兼容"根命令接收位置参数"的场景）；脚本化场景建议 `export CLI_STRICT=1`，让拼写错误以 rc=1 失败。
