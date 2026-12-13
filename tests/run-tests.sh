@@ -399,6 +399,18 @@ H="$(echo "$OUT" | strip_ansi)"
 if [[ "$H" == *"AVAILABLE COMMANDS"* || "$H" == *"可用命令"* ]]; then ok; else nok "空项目仍显示命令区块标题"; fi
 assert_contains "$H" "no commands yet" "空项目给出添加提示"
 
+
+# ============ 24. 目录内 add 自动探测主脚本（不被框架副本干扰）============
+begin "add 自动探测"
+P7=$(fixture t7)
+run OUT bash -c "cd '$P7' && ./bash-cli.sh add autocommand"
+assert_contains "$OUT" "Auto-detected main script: app.sh" "自动探测到 app.sh（未把框架副本当候选）"
+grep -E '^source ' "$P7/app.sh" | grep -qF 'commands/autocommand.sh' && ok || nok "source 行已插入"
+run OUT bash -c "cd '$P7' && ./app.sh --help"
+assert_contains "$(echo "$OUT" | strip_ansi)" "autocommand" "新命令在根帮助可见"
+run OUT bash -c "cd '$P7' && ./app.sh autocommand"
+assert_contains "$OUT" "Executing command: autocommand" "新命令可执行"
+
 # ============ 汇总 ============
 TOTAL=$((PASS + FAIL))
 echo

@@ -191,9 +191,11 @@ _cli_generator_add() {
     if [[ -z "$main_script_path" ]]; then
         local candidate_scripts=()
         for script in *.sh; do
-            if [[ -f "$script" ]] && grep -q "cli_run \"\$@\"" "$script" 2>/dev/null; then
-                candidate_scripts+=("$script")
-            fi
+            [[ -f "$script" ]] || continue
+            # 排除框架自身及其副本（它们内部也含 cli_run "$@" 的模板文本）
+            [[ "$(basename "$script")" == "bash-cli.sh" ]] && continue
+            grep -q 'CLI_BASH_CLI_VERSION=' "$script" 2>/dev/null && continue
+            grep -q "cli_run \"\$@\"" "$script" 2>/dev/null && candidate_scripts+=("$script")
         done
 
         if [[ "${#candidate_scripts[@]}" -eq 1 ]]; then

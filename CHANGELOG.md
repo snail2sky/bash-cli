@@ -1,5 +1,13 @@
 # Changelog
 
+## v1.2.6 (2026-12)
+### 修复
+- **在项目目录内 `bash-cli.sh add user`（不带 `--main-script`）未能自动探测主脚本**
+  → 命令文件生成了但没被 source，表现为"子命令不存在"。
+  根因：`init` 会把框架副本 `bash-cli.sh` 拷入项目，而自动探测按 `cli_run "$@"` 匹配时
+  把框架自身也算了进去（框架内含该模板文本）→ 报 "Multiple potential main scripts" 并跳过更新。
+  现在探测会**排除 `bash-cli.sh` 及其副本**（按文件名与 `CLI_BASH_CLI_VERSION=` 特征判定）。
+
 ## v1.2.5 (2026-12)
 ### 修复
 - **`bash-cli.sh --help` 看不到 `-V/--version`**：生成器帮助的通用 FLAGS 补齐 `-V, --version`，
