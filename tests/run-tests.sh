@@ -267,7 +267,8 @@ GOLDEN_DIR="$ROOT_DIR/tests/golden"
 golden_check() { # <快照名> <命令...>
     local name="$1"; shift
     local actual
-    actual="$("$@" 2>&1 | strip_ansi)"
+    # 快照忽略版本号（避免每次发版都要重生成）
+    actual="$("$@" 2>&1 | strip_ansi | sed -E 's/v[0-9]+\.[0-9]+\.[0-9]+/vX.Y.Z/g')"
     local file="$GOLDEN_DIR/$name.txt"
     if [[ "${GOLDEN_UPDATE:-0}" == "1" ]]; then
         printf '%s\n' "$actual" > "$file"; ok; return
