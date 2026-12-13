@@ -1,5 +1,13 @@
 # Changelog
 
+## v1.2.5 (2026-12)
+### 修复
+- **`bash-cli.sh --help` 看不到 `-V/--version`**：生成器帮助的通用 FLAGS 补齐 `-V, --version`，
+  并在 AVAILABLE COMMANDS 中列出 `version` 子命令。
+- **全新 `init` 后根帮助的 "AVAILABLE COMMANDS" 整块消失**（只有 root 命令时）：现在会显示
+  标题并提示 `（暂无命令：用 bash-cli.sh add <name> --main-script <cli> 添加）`，
+  避免被误认为"命令没生成/子命令不存在"。
+
 ## v1.2.4 (2026-12)
 ### 修复
 - CI：`upgrade` 测试改为用框架绝对路径调用（此前假定 `bash-cli.sh` 在 PATH，CI 环境不存在）。

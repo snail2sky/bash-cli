@@ -29,11 +29,11 @@ _cli_i18n_init() {
         zh*) _CLI_I18N=([usage]="用法:" [description]="描述:" \
                        [available_commands]="可用命令:" [flags]="参数:" \
                        [command_options]="命令专属选项:" [no_flags]="  该命令无参数。" \
-                       [required]="(必填)" [examples]="示例:" [orphan_hint]="父命令缺失") ;;
+                       [required]="(必填)" [examples]="示例:" [orphan_hint]="父命令缺失" [no_commands_hint]="（暂无命令：用 bash-cli.sh add <name> --main-script <cli> 添加）") ;;
         *)   _CLI_I18N=([usage]="USAGE:" [description]="DESCRIPTION:" \
                        [available_commands]="AVAILABLE COMMANDS:" [flags]="FLAGS:" \
                        [command_options]="COMMAND SPECIFIC OPTIONS:" [no_flags]="  No flags available for this command." \
-                       [required]="(required)" [examples]="EXAMPLES:" [orphan_hint]="parent command missing") ;;
+                       [required]="(required)" [examples]="EXAMPLES:" [orphan_hint]="parent command missing" [no_commands_hint]="(no commands yet: add one with 'bash-cli.sh add <name> --main-script <cli>')") ;;
     esac
 }
 _cli_t() { local k="$1"; printf '%s' "${_CLI_I18N[$k]:-$1}"; }

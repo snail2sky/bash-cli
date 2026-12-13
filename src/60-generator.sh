@@ -10,9 +10,12 @@ _cli_generator_display_help() {
     printf "  %-20s %s\n" "add <command_path>" "Generates a new command boilerplate."
     printf "  %-25s %s\n" "bundle <main_script_name>" "The path to your main CLI script (e.g., './mycli.sh')."
     printf "  %-25s %s\n" "upgrade [main-script]" "Refresh the framework copy inside an existing project."
+
+    printf "  %-25s %s\n" "version" "Show bash-cli.sh version."
     echo ""
     echo -e "${CLI_COLOR_BOLD}$(_cli_t flags)${CLI_COLOR_RESET}"
     printf "  %-25s %s\n" "    -h, --help" "Show help for generator command."
+    printf "  %-25s %s\n" "    -V, --version" "Show bash-cli.sh version."
     echo ""
     echo -e "${CLI_COLOR_BOLD}$(_cli_t command_options)${CLI_COLOR_RESET}"
     echo "  init options:"

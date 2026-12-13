@@ -381,6 +381,24 @@ ls "$P5"/bash-cli.sh.bak.* >/dev/null 2>&1 && ok || nok "旧框架已备份"
 run OUT bash -c "cd '$P5' && ./app.sh greet --name x"
 assert_contains "$OUT" "name=[x]" "升级后项目功能正常"
 
+
+# ============ 23. 生成器帮助 / 空命令提示 ============
+begin "生成器帮助完整"
+run OUT bash "$FRAMEWORK" --help
+H="$(echo "$OUT" | strip_ansi)"
+assert_contains "$H" "-V, --version" "生成器帮助列出 -V"
+assert_contains "$H" "version" "生成器帮助列出 version 命令"
+assert_contains "$H" "upgrade" "生成器帮助列出 upgrade"
+
+begin "空命令提示"
+P6="$WORK/t6"; mkdir -p "$P6"; cp "$FRAMEWORK" "$P6/bash-cli.sh"; chmod 755 "$P6/bash-cli.sh"
+run OUT bash -c "cd '$P6' && ./bash-cli.sh init c.sh"
+run OUT bash -c "cd '$P6' && ./c.sh --help"
+H="$(echo "$OUT" | strip_ansi)"
+# 标题是 "AVAILABLE COMMANDS:"（英文 locale 下）
+if [[ "$H" == *"AVAILABLE COMMANDS"* || "$H" == *"可用命令"* ]]; then ok; else nok "空项目仍显示命令区块标题"; fi
+assert_contains "$H" "no commands yet" "空项目给出添加提示"
+
 # ============ 汇总 ============
 TOTAL=$((PASS + FAIL))
 echo

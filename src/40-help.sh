@@ -98,6 +98,20 @@ cli_display_help() {
         echo ""
     fi
 
+    # 兜底：完全没有子命令时也给出提示（避免"看起来没有命令"的误解）
+    if [[ "$cmd_path" == "root" && ${#sub_commands[@]} -eq 0 ]]; then
+        local _any_orphan=false _o
+        for _o in "${!CLI_COMMANDS[@]}"; do
+            [[ "$_o" == "root" ]] && continue
+            [[ "$_o" == *.* ]] && { _any_orphan=true; break; }
+        done
+        if [[ "$_any_orphan" == "false" ]]; then
+            echo -e "${CLI_COLOR_BOLD}$(_cli_t available_commands)${CLI_COLOR_RESET}"
+            echo "  $(_cli_t no_commands_hint)"
+            echo ""
+        fi
+    fi
+
     # 兜底：父命令缺失的子命令也要列出来（否则永远"隐身"）
     if [[ "$cmd_path" == "root" ]]; then
         local _orphan _orphan_parent _orphan_list=()

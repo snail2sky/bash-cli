@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # bash-cli.sh — 版本由 build.sh 从仓库根 VERSION 文件注入（勿手改下一行）
-CLI_BASH_CLI_VERSION="1.2.4"
+CLI_BASH_CLI_VERSION="1.2.5"
 # A robust, modular, and easy-to-use Bash Command Line Interface (CLI) framework (Bash 4.x+ required).
 
 if [[ -z "${BASH_VERSINFO[0]:-}" || "${BASH_VERSINFO[0]}" -lt 4 ]]; then
@@ -93,11 +93,11 @@ _cli_i18n_init() {
         zh*) _CLI_I18N=([usage]="用法:" [description]="描述:" \
                        [available_commands]="可用命令:" [flags]="参数:" \
                        [command_options]="命令专属选项:" [no_flags]="  该命令无参数。" \
-                       [required]="(必填)" [examples]="示例:" [orphan_hint]="父命令缺失") ;;
+                       [required]="(必填)" [examples]="示例:" [orphan_hint]="父命令缺失" [no_commands_hint]="（暂无命令：用 bash-cli.sh add <name> --main-script <cli> 添加）") ;;
         *)   _CLI_I18N=([usage]="USAGE:" [description]="DESCRIPTION:" \
                        [available_commands]="AVAILABLE COMMANDS:" [flags]="FLAGS:" \
                        [command_options]="COMMAND SPECIFIC OPTIONS:" [no_flags]="  No flags available for this command." \
-                       [required]="(required)" [examples]="EXAMPLES:" [orphan_hint]="parent command missing") ;;
+                       [required]="(required)" [examples]="EXAMPLES:" [orphan_hint]="parent command missing" [no_commands_hint]="(no commands yet: add one with 'bash-cli.sh add <name> --main-script <cli>')") ;;
     esac
 }
 _cli_t() { local k="$1"; printf '%s' "${_CLI_I18N[$k]:-$1}"; }
@@ -507,6 +507,20 @@ cli_display_help() {
             printf "  %-20s %s\n" "$display_name" "$sub_cmd_short_desc"
         done
         echo ""
+    fi
+
+    # 兜底：完全没有子命令时也给出提示（避免"看起来没有命令"的误解）
+    if [[ "$cmd_path" == "root" && ${#sub_commands[@]} -eq 0 ]]; then
+        local _any_orphan=false _o
+        for _o in "${!CLI_COMMANDS[@]}"; do
+            [[ "$_o" == "root" ]] && continue
+            [[ "$_o" == *.* ]] && { _any_orphan=true; break; }
+        done
+        if [[ "$_any_orphan" == "false" ]]; then
+            echo -e "${CLI_COLOR_BOLD}$(_cli_t available_commands)${CLI_COLOR_RESET}"
+            echo "  $(_cli_t no_commands_hint)"
+            echo ""
+        fi
     fi
 
     # 兜底：父命令缺失的子命令也要列出来（否则永远"隐身"）
@@ -1109,9 +1123,12 @@ _cli_generator_display_help() {
     printf "  %-20s %s\n" "add <command_path>" "Generates a new command boilerplate."
     printf "  %-25s %s\n" "bundle <main_script_name>" "The path to your main CLI script (e.g., './mycli.sh')."
     printf "  %-25s %s\n" "upgrade [main-script]" "Refresh the framework copy inside an existing project."
+
+    printf "  %-25s %s\n" "version" "Show bash-cli.sh version."
     echo ""
     echo -e "${CLI_COLOR_BOLD}$(_cli_t flags)${CLI_COLOR_RESET}"
     printf "  %-25s %s\n" "    -h, --help" "Show help for generator command."
+    printf "  %-25s %s\n" "    -V, --version" "Show bash-cli.sh version."
     echo ""
     echo -e "${CLI_COLOR_BOLD}$(_cli_t command_options)${CLI_COLOR_RESET}"
     echo "  init options:"
