@@ -178,6 +178,8 @@ _cli_apply_inherited_flags() {
             CLI_FLAG_TYPES["$dst"]="${CLI_FLAG_TYPES["$src"]}"
             CLI_FLAG_DEFAULT_VALUES["$dst"]="${CLI_FLAG_DEFAULT_VALUES["$src"]}"
             CLI_FLAG_REQUIRED["$dst"]="${CLI_FLAG_REQUIRED["$src"]}"
+            # 环境变量绑定也要跟着继承，否则 FOO=abc 这类校验对子命令失效
+            [[ -v _CLI_ENV_BIND["$src"] ]] && _CLI_ENV_BIND["$dst"]="${_CLI_ENV_BIND["$src"]}"
         done
     done
     _cli_build_flag_index

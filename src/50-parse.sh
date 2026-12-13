@@ -414,7 +414,15 @@ _cli_apply_defaults_and_validate() {
         [[ -v _CLI_EXPLICIT["${cmd_path}_${_eb_flag}"] ]] && continue
         _eb_var="${_CLI_ENV_BIND["$_eb_key"]}"
         _eb_val="${!_eb_var:-}"
-        [[ -n "$_eb_val" ]] && CLI_PARSED_FLAGS["${cmd_path}_${_eb_flag}"]="$_eb_val"
+        if [[ -n "$_eb_val" ]]; then
+            # 环境变量来的值同样要做类型校验（否则 FOO=abc 能绕过 int 检查）
+            local _eb_type="${CLI_FLAG_TYPES["${cmd_path}_${_eb_flag}"]:-string}"
+            if ! _cli_validate_flag_value "$_eb_type" "$_eb_flag" "$_eb_val"; then
+                echo -e "${CLI_COLOR_RED}（来源：环境变量 ${_eb_var}）${CLI_COLOR_RESET}" >&2
+                exit "$CLI_EX_USAGE"
+            fi
+            CLI_PARSED_FLAGS["${cmd_path}_${_eb_flag}"]="$_eb_val"
+        fi
     done
 
     # Collect all relevant flag keys (for current command and global)

@@ -1,5 +1,15 @@
 # Changelog
 
+## v1.4.3 (2026-12) — 环境变量校验
+### 修复
+- 环境变量绑定来的值**没有做类型校验**（`MYTOOL_TIMEOUT=abc` 能绕过 `int` 检查）
+  → 绑定值同样走 `_cli_validate_flag_value`，报错时注明"来源：环境变量 XXX"，rc=2
+- 持久 flag 的**环境变量绑定未随继承传递**给子命令
+  → `_cli_apply_inherited_flags` 同步复制 `_CLI_ENV_BIND`
+
+### 测试
+- 165 → **171 项断言**
+
 ## v1.4.2 (2026-12) — i18n 惰性生效
 ### 修复
 - `CLI_LANG` / `LANG` 在 **source 框架之后**才设置时不生效（i18n 只在加载时初始化一次）

@@ -705,6 +705,33 @@ assert_contains "$(echo "$OUT" | strip_ansi)" "可用命令" "LANG=zh_CN 自动�
 run OUT bash -c "cd '$P34' && env -u CLI_LANG LC_ALL=zh_CN.UTF-8 ./app.sh --help"
 assert_contains "$(echo "$OUT" | strip_ansi)" "可用命令" "LC_ALL=zh_CN 优先级更高"
 
+
+# ============ 34. v1.4.3：env 值校验 + 绑定继承 ============
+begin "环境变量绑定的类型校验"
+P35=$(fixture t35)
+cat > "$P35/commands/greet.sh" <<'CEOF'
+#!/usr/bin/env bash
+cli_greet_func() { echo "n=[$(cli_get_flag n)]"; }
+cli_register_command "greet" "cli_greet_func" "打招呼" "" "app.sh greet"
+cli_register_flag "greet" "n" "" "1" "次数" "int" "false"
+cli_bind_env "greet" "n" "TEST_INT"
+cli_register_persistent_flag "root" "timeout" "" "20" "超时" "int" "false"
+cli_bind_env "root" "timeout" "TEST_TIMEOUT"
+cli_register_command "deploy" "cli_greet_func" "部署" "" "app.sh deploy"
+CEOF
+run OUT bash -c "cd '$P35' && TEST_INT=5 ./app.sh greet"
+assert_contains "$OUT" "n=[5]" "env 合法值生效"
+run OUT bash -c "cd '$P35' && TEST_INT=abc ./app.sh greet"
+assert_rc 2 "$RUN_RC" "env 非法值 rc2"
+assert_contains "$OUT" "expects an integer" "env 非法值给出类型错误"
+assert_contains "$OUT" "环境变量 TEST_INT" "错误里指明来源变量"
+
+begin "env 绑定随持久 flag 继承"
+run OUT bash -c "cd '$P35' && TEST_TIMEOUT=77 ./app.sh deploy"
+assert_rc 0 "$RUN_RC" "子命令继承的持久 flag 接受合法 env 值"
+run OUT bash -c "cd '$P35' && TEST_TIMEOUT=xx ./app.sh deploy"
+assert_rc 2 "$RUN_RC" "子命令继承的 env 非法值 rc2"
+
 # ============ 汇总 ============
 TOTAL=$((PASS + FAIL))
 echo

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # bash-cli.sh — 版本由 build.sh 从仓库根 VERSION 文件注入（勿手改下一行）
-CLI_BASH_CLI_VERSION="1.4.2"
+CLI_BASH_CLI_VERSION="1.4.3"
 # A robust, modular, and easy-to-use Bash Command Line Interface (CLI) framework (Bash 4.x+ required).
 
 if [[ -z "${BASH_VERSINFO[0]:-}" || "${BASH_VERSINFO[0]}" -lt 4 ]]; then
@@ -528,6 +528,8 @@ _cli_apply_inherited_flags() {
             CLI_FLAG_TYPES["$dst"]="${CLI_FLAG_TYPES["$src"]}"
             CLI_FLAG_DEFAULT_VALUES["$dst"]="${CLI_FLAG_DEFAULT_VALUES["$src"]}"
             CLI_FLAG_REQUIRED["$dst"]="${CLI_FLAG_REQUIRED["$src"]}"
+            # 环境变量绑定也要跟着继承，否则 FOO=abc 这类校验对子命令失效
+            [[ -v _CLI_ENV_BIND["$src"] ]] && _CLI_ENV_BIND["$dst"]="${_CLI_ENV_BIND["$src"]}"
         done
     done
     _cli_build_flag_index
@@ -1341,7 +1343,15 @@ _cli_apply_defaults_and_validate() {
         [[ -v _CLI_EXPLICIT["${cmd_path}_${_eb_flag}"] ]] && continue
         _eb_var="${_CLI_ENV_BIND["$_eb_key"]}"
         _eb_val="${!_eb_var:-}"
-        [[ -n "$_eb_val" ]] && CLI_PARSED_FLAGS["${cmd_path}_${_eb_flag}"]="$_eb_val"
+        if [[ -n "$_eb_val" ]]; then
+            # 环境变量来的值同样要做类型校验（否则 FOO=abc 能绕过 int 检查）
+            local _eb_type="${CLI_FLAG_TYPES["${cmd_path}_${_eb_flag}"]:-string}"
+            if ! _cli_validate_flag_value "$_eb_type" "$_eb_flag" "$_eb_val"; then
+                echo -e "${CLI_COLOR_RED}（来源：环境变量 ${_eb_var}）${CLI_COLOR_RESET}" >&2
+                exit "$CLI_EX_USAGE"
+            fi
+            CLI_PARSED_FLAGS["${cmd_path}_${_eb_flag}"]="$_eb_val"
+        fi
     done
 
     # Collect all relevant flag keys (for current command and global)
