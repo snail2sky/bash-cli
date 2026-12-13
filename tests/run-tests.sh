@@ -685,6 +685,26 @@ H="$(echo "$OUT" | strip_ansi)"
 assert_contains "$H" "no commands yet" "空项目仍提示如何添加命令"
 assert_contains "$H" "completion" "空项目也列出内置 completion"
 
+
+# ============ 33. 语言惰性切换 ============
+begin "CLI_LANG 在 source 之后设置也生效"
+P34=$(fixture t34)
+cat > "$P34/app2.sh" <<'CEOF'
+#!/usr/bin/env bash
+source "$(dirname "$0")/bash-cli.sh"
+CLI_LANG=zh
+cli_register_global_flag "help" "h" "false" "help" "bool" "false"
+source "$(dirname "$0")/commands/greet.sh"
+cli_run "$@"
+CEOF
+chmod +x "$P34/app2.sh"
+run OUT bash -c "cd '$P34' && ./app2.sh --help"
+assert_contains "$(echo "$OUT" | strip_ansi)" "可用命令" "CLI_LANG=zh 在 source 后生效"
+run OUT bash -c "cd '$P34' && env -u CLI_LANG -u LC_ALL LANG=zh_CN.UTF-8 ./app.sh --help"
+assert_contains "$(echo "$OUT" | strip_ansi)" "可用命令" "LANG=zh_CN 自动中文（LC_ALL 未设时）"
+run OUT bash -c "cd '$P34' && env -u CLI_LANG LC_ALL=zh_CN.UTF-8 ./app.sh --help"
+assert_contains "$(echo "$OUT" | strip_ansi)" "可用命令" "LC_ALL=zh_CN 优先级更高"
+
 # ============ 汇总 ============
 TOTAL=$((PASS + FAIL))
 echo

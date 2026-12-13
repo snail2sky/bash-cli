@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # bash-cli.sh — 版本由 build.sh 从仓库根 VERSION 文件注入（勿手改下一行）
-CLI_BASH_CLI_VERSION="1.4.1"
+CLI_BASH_CLI_VERSION="1.4.2"
 # A robust, modular, and easy-to-use Bash Command Line Interface (CLI) framework (Bash 4.x+ required).
 
 if [[ -z "${BASH_VERSINFO[0]:-}" || "${BASH_VERSINFO[0]}" -lt 4 ]]; then
@@ -89,6 +89,7 @@ _cli_i18n_init() {
     # 语言判定：CLI_LANG 优先；C/POSIX/空 → 英文（国际化默认）；zh* → 中文
     local lang="${CLI_LANG:-${LC_ALL:-${LANG:-}}}"
     lang="${lang%%.*}"
+    case "$lang" in zh*) _CLI_I18N_LANG="zh" ;; *) _CLI_I18N_LANG="en" ;; esac
     case "$lang" in
         zh*) _CLI_I18N=([usage]="用法:" [description]="描述:" \
                        [available_commands]="可用命令:" [flags]="参数:" \
@@ -104,7 +105,17 @@ _cli_i18n_init() {
                          [other_commands]="OTHER") ;;
     esac
 }
-_cli_t() { local k="$1"; printf '%s' "${_CLI_I18N[$k]:-$1}"; }
+_cli_t() {
+    local k="$1"
+    # 语言可能在 source 之后才被设置（如 CLI_LANG=zh），变化时重新初始化
+    local _cur_lang="${CLI_LANG:-${LC_ALL:-${LANG:-}}}"
+    _cur_lang="${_cur_lang%%.*}"
+    case "$_cur_lang" in zh*) _cur_lang="zh" ;; *) _cur_lang="en" ;; esac
+    if [[ "${_CLI_I18N_LANG:-}" != "$_cur_lang" ]]; then
+        _cli_i18n_init
+    fi
+    printf '%s' "${_CLI_I18N[$k]:-$1}"
+}
 _cli_i18n_init
 
 # ── 弃用机制 ──────────────────────────────────────────────
