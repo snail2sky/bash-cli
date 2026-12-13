@@ -1,5 +1,14 @@
 # Changelog
 
+## v1.2.7 (2026-12)
+### 修复
+- **无 `.sh` 后缀的主脚本（如 `bash-cli.sh init mycli`）下 `add <cmd>` 探测失败**
+  → 命令文件生成但未 source，表现为"子命令不存在"。
+  探测逻辑不再依赖扩展名：扫描当前目录所有文件，按 **shebang（bash/sh）+ 调用 `cli_run`** 判定，
+  并继续排除框架自身/副本。
+- `init` 目前不支持在子目录创建（source 路径与框架副本会错位），现在**明确报错并给出指引**
+  （`cd 目标目录 && bash-cli.sh init mycli.sh`），而不是生成不可用的项目。
+
 ## v1.2.6 (2026-12)
 ### 修复
 - **在项目目录内 `bash-cli.sh add user`（不带 `--main-script`）未能自动探测主脚本**

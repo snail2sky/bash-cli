@@ -2,6 +2,15 @@ _cli_generator_init() {
     local main_script_name=""
     local commands_dir="commands"
 
+    # 暂不支持在子目录创建（source 路径与框架副本会错位），给出明确指引
+    case "${1:-}" in
+        */*)
+            echo -e "${CLI_COLOR_RED}Error: init 目前只支持在当前目录创建（不支持带路径的主脚本名）${CLI_COLOR_RESET}" >&2
+            echo "  例：cd /path/to/project && bash-cli.sh init mycli.sh" >&2
+            exit 2
+            ;;
+    esac
+
     local parsed_positional_init=() # For parsing positional args specific to init
 
     # Parse arguments for init command
@@ -190,12 +199,21 @@ _cli_generator_add() {
     # Auto-detect main_script_path if not provided
     if [[ -z "$main_script_path" ]]; then
         local candidate_scripts=()
-        for script in *.sh; do
-            [[ -f "$script" ]] || continue
-            # 排除框架自身及其副本（它们内部也含 cli_run "$@" 的模板文本）
-            [[ "$(basename "$script")" == "bash-cli.sh" ]] && continue
-            grep -q 'CLI_BASH_CLI_VERSION=' "$script" 2>/dev/null && continue
-            grep -q "cli_run \"\$@\"" "$script" 2>/dev/null && candidate_scripts+=("$script")
+        local _f _dup
+        # 注意：不依赖 .sh 后缀（init mycli 也可以），扫描所有普通文件
+        for _f in *.sh *; do
+            [[ -f "$_f" ]] || continue
+            # 排除框架自身及其副本（内含 cli_run 模板文本）
+            [[ "$(basename "$_f")" == "bash-cli.sh" ]] && continue
+            grep -q 'CLI_BASH_CLI_VERSION=' "$_f" 2>/dev/null && continue
+            # 必须是 shell 脚本（shebang）
+            head -1 "$_f" 2>/dev/null | grep -qE '^#!.*(bash|/sh| sh)([[:space:]]|$)' || continue
+            # 必须调用 cli_run
+            grep -qE 'cli_run[[:space:]]+("[^"]*"|'"'"'[^'"'"']*'"'"'|\$@|\$\*)' "$_f" 2>/dev/null || continue
+            # 去重（*.sh 与 * 会重复命中）
+            _dup=false
+            for _c in "${candidate_scripts[@]:-}"; do [[ "$_c" == "$_f" ]] && { _dup=true; break; }; done
+            [[ "$_dup" == "true" ]] || candidate_scripts+=("$_f")
         done
 
         if [[ "${#candidate_scripts[@]}" -eq 1 ]]; then

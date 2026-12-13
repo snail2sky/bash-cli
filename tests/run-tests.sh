@@ -411,6 +411,26 @@ assert_contains "$(echo "$OUT" | strip_ansi)" "autocommand" "新命令在根帮�
 run OUT bash -c "cd '$P7' && ./app.sh autocommand"
 assert_contains "$OUT" "Executing command: autocommand" "新命令可执行"
 
+
+# ============ 25. 无后缀主脚本 + 子目录拒绝 ============
+begin "无后缀主脚本"
+P8="$WORK/t8"; mkdir -p "$P8"; cp "$FRAMEWORK" "$P8/bash-cli.sh"; chmod 755 "$P8/bash-cli.sh"
+run OUT bash -c "cd '$P8' && ./bash-cli.sh init mycli"       # 无 .sh 后缀
+assert_rc 0 "$RUN_RC" "init 生成无后缀主脚本"
+run OUT bash -c "cd '$P8' && ./bash-cli.sh add user"
+assert_contains "$OUT" "Auto-detected main script: mycli" "自动探测无后缀主脚本"
+grep -E '^source ' "$P8/mycli" | grep -qF 'commands/user.sh' && ok || nok "source 行已插入无后缀主脚本"
+run OUT bash -c "cd '$P8' && ./mycli --help"
+assert_contains "$(echo "$OUT" | strip_ansi)" "user" "无后缀项目根帮助可见 user"
+run OUT bash -c "cd '$P8' && ./mycli user"
+assert_contains "$OUT" "Executing command: user" "无后缀项目命令可执行"
+
+begin "init 拒绝子目录"
+P9="$WORK/t9"; mkdir -p "$P9/sub"; cp "$FRAMEWORK" "$P9/bash-cli.sh"; chmod 755 "$P9/bash-cli.sh"
+run OUT bash -c "cd '$P9' && ./bash-cli.sh init sub/mycli.sh"
+assert_rc 2 "$RUN_RC" "子目录 init 返回 rc2"
+assert_contains "$(echo "$OUT" | strip_ansi)" "只支持在当前目录" "给出明确指引"
+
 # ============ 汇总 ============
 TOTAL=$((PASS + FAIL))
 echo

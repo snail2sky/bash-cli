@@ -1,5 +1,5 @@
 Usage: bash-cli.sh <command> [options]
-       v1.2.6
+       v1.2.7
 
 DESCRIPTION:
   A command-line tool for generating Bash CLI projects and commands.
