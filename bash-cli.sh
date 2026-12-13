@@ -1973,7 +1973,7 @@ cli_root_func() {
     # The framework handles positional arguments being passed here if they are not
     # flags or command names.
     if [[ "\${#CLI_POSITIONAL_ARGS[@]}" -gt 0 ]]; then
-        echo -e "${CLI_COLOR_YELLOW}Warning: Unexpected positional arguments for root command: \${CLI_POSITIONAL_ARGS[@]}${CLI_COLOR_RESET}" >&2
+        echo -e "${CLI_COLOR_YELLOW}Warning: Unexpected positional arguments for root command: \${CLI_POSITIONAL_ARGS[*]}${CLI_COLOR_RESET}" >&2
     fi
     cli_display_help "root"
 }
