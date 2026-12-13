@@ -528,6 +528,127 @@ H="$(echo "$OUT" | strip_ansi)"
 assert_contains "$H" "日常" "帮助显示分组标题 日常"
 assert_contains "$H" "运维" "帮助显示分组标题 运维"
 
+
+# ============ 27. v1.4.0：flag 类型 ============
+begin "flag 类型 int/duration/count/slice"
+P20=$(fixture t20)
+( cd "$P20" && ./bash-cli.sh add build --main-script app.sh >/dev/null 2>&1 )
+cat > "$P20/commands/build.sh" <<'CEOF'
+#!/usr/bin/env bash
+cli_build_func() {
+  echo "n=[$(cli_get_flag n)] d=[$(cli_get_flag d)] v=[$(cli_get_flag v)] s=[$(cli_get_flag s)]"
+}
+cli_register_command "build" "cli_build_func" "构建" "" "app.sh build"
+cli_register_flag "build" "n" "" "3"  "次数" "int" "false"
+cli_register_flag "build" "d" "" "30s" "超时" "duration" "false"
+cli_register_flag "build" "v" "" "0"  "级别" "count" "false"
+cli_register_flag "build" "s" "" ""   "标签" "slice" "false"
+CEOF
+run OUT bash -c "cd '$P20' && ./app.sh build --n 9"
+assert_contains "$OUT" "n=[9]" "int 正常"
+run OUT bash -c "cd '$P20' && ./app.sh build --n abc"
+assert_rc 2 "$RUN_RC" "int 非法 rc2"
+run OUT bash -c "cd '$P20' && ./app.sh build --d 1h30m"
+assert_contains "$OUT" "d=[1h30m]" "duration 正常"
+run OUT bash -c "cd '$P20' && ./app.sh build --d xyz"
+assert_rc 2 "$RUN_RC" "duration 非法 rc2"
+run OUT bash -c "cd '$P20' && ./app.sh build --v --v --v"
+assert_contains "$OUT" "v=[3]" "count 累加"
+run OUT bash -c "cd '$P20' && ./app.sh build --s a,b"
+assert_contains "$OUT" "s=[a,b]" "slice 逗号"
+run OUT bash -c "cd '$P20' && ./app.sh build --s a --s b"
+assert_contains "$OUT" "s=[a,b]" "slice 重复累加"
+
+begin "持久 flag 继承到子命令"
+P21=$(fixture t21)
+( cd "$P21" && ./bash-cli.sh add deploy --main-script app.sh >/dev/null 2>&1 )
+cat > "$P21/commands/deploy.sh" <<'CEOF'
+#!/usr/bin/env bash
+cli_deploy_func() { echo "jobs=[$(cli_get_flag jobs)]"; }
+cli_register_command "deploy" "cli_deploy_func" "部署" "" "app.sh deploy"
+cli_register_persistent_flag "root" "jobs" "j" "1" "并行数" "int" "false"
+CEOF
+run OUT bash -c "cd '$P21' && ./app.sh deploy -j 8"
+assert_contains "$OUT" "jobs=[8]" "子命令使用父级持久 flag"
+run OUT bash -c "cd '$P21' && ./app.sh deploy"
+assert_contains "$OUT" "jobs=[1]" "子命令得到持久 flag 默认值"
+
+begin "Hooks pre/post 顺序与返回码"
+P22=$(fixture t22)
+( cd "$P22" && ./bash-cli.sh add deploy --main-script app.sh >/dev/null 2>&1 )
+cat > "$P22/commands/deploy.sh" <<'CEOF'
+#!/usr/bin/env bash
+pre_root()  { echo "PRE_ROOT"; }
+pre_dep()   { echo "PRE_DEP"; }
+post_dep()  { echo "POST_DEP"; }
+post_root() { echo "POST_ROOT"; }
+cli_deploy_func() { echo "RUN"; return 7; }
+cli_register_command "deploy" "cli_deploy_func" "部署" "" "app.sh deploy"
+cli_set_hook "root" pre pre_root
+cli_set_hook "deploy" pre pre_dep
+cli_set_hook "deploy" post post_dep
+cli_set_hook "root" post post_root
+CEOF
+run OUT bash -c "cd '$P22' && ./app.sh deploy"
+assert_contains "$OUT" "PRE_ROOT" "pre root 执行"
+assert_contains "$OUT" "PRE_DEP" "pre cmd 执行"
+assert_contains "$OUT" "POST_DEP" "post cmd 执行"
+assert_contains "$OUT" "POST_ROOT" "post root 执行"
+assert_eq "PRE_ROOT" "$(echo "$OUT" | grep -m1 PRE_)" "pre 从 root 开始"
+assert_eq 7 "$RUN_RC" "命令返回码透传"
+
+begin "bash 补全"
+P23=$(fixture t23)
+( cd "$P23" && ./bash-cli.sh add deploy --main-script app.sh >/dev/null 2>&1 && ./bash-cli.sh add build --main-script app.sh >/dev/null 2>&1 )
+cat > "$P23/commands/deploy.sh" <<'CEOF'
+#!/usr/bin/env bash
+cli_deploy_func() { echo ok; }
+cli_register_command "deploy" "cli_deploy_func" "部署" "" "app.sh deploy"
+cli_register_command "build" "cli_deploy_func" "构建" "" "app.sh build"
+CEOF
+run OUT bash -c "cd '$P23' && ./app.sh --generate-completion"
+assert_contains "$OUT" "complete -o nosort" "生成补全脚本"
+assert_contains "$OUT" "__complete" "补全脚本调用 __complete"
+run OUT bash -c "cd '$P23' && ./app.sh __complete ''"
+assert_contains "$OUT" "deploy" "__complete 列出子命令"
+run OUT bash -c "cd '$P23' && ./app.sh __complete d"
+assert_contains "$OUT" "deploy" "前缀过滤子命令"
+assert_not_contains "$OUT" "build" "前缀过滤生效"
+run OUT bash -c "cd '$P23' && ./app.sh --help"
+assert_not_contains "$OUT" "__complete" "内部补全命令不出现在帮助"
+
+
+# ============ 30. 符号链接安装（CLI_HOME）============
+begin "符号链接安装"
+P30=$(fixture t30)
+run OUT bash -c "cd '$P30' && ./bash-cli.sh add deploy --main-script app.sh"
+mkdir -p "$WORK/linkbin"
+ln -sf "$P30/app.sh" "$WORK/linkbin/app"
+run OUT bash -c "cd /tmp && '$WORK/linkbin/app' greet --name bob"
+assert_rc 0 "$RUN_RC" "通过符号链接运行 rc0"
+assert_contains "$OUT" "name=[bob]" "符号链接下命令正常执行"
+run OUT bash -c "cd '$P30' && ./bash-cli.sh bundle app.sh"
+assert_contains "$OUT" "Success" "bundle 在 CLI_HOME 模板下成功"
+assert_eq "true" "$([ -f "$P30/app-bundled.sh" ] && echo true || echo false)" "打包产物存在"
+
+# ============ 31. 帮助分组顺序 ============
+begin "帮助分组顺序"
+P31=$(fixture t31)
+cat > "$P31/commands/greet.sh" <<'CEOF'
+#!/usr/bin/env bash
+cli_greet_func() { echo ok; }
+cli_register_command "greet" "cli_greet_func" "打招呼" "" "app.sh greet"
+cli_register_command "user"  "cli_greet_func" "用户"   "" "app.sh user"
+cli_set_group "greet" "乙组"
+cli_set_group "user"  "甲组"
+cli_set_group_order "甲组" "乙组"
+CEOF
+run OUT bash -c "cd '$P31' && ./app.sh --help"
+H="$(echo "$OUT" | strip_ansi)"
+FIRST=$(echo "$H" | grep -n "甲组" | head -1 | cut -d: -f1)
+SECOND=$(echo "$H" | grep -n "乙组" | head -1 | cut -d: -f1)
+assert_eq "true" "$([ -n "$FIRST" ] && [ -n "$SECOND" ] && [ "$FIRST" -lt "$SECOND" ] && echo true || echo false)" "分组按声明顺序显示"
+
 # ============ 汇总 ============
 TOTAL=$((PASS + FAIL))
 echo

@@ -187,6 +187,9 @@ _cli_parse_args() {
     fi
 
 
+    # 物化继承的持久 flag（祖先命令的 flag 对子命令可用）
+    _cli_apply_inherited_flags "$CLI_CURRENT_COMMAND"
+
     # Initialize parsed flags with empty strings to avoid issues
     # We do this for all potential flags for the current command context (local and global)
     local relevant_flag_keys=()
@@ -268,30 +271,41 @@ _cli_parse_args() {
                 exit "$CLI_EX_USAGE"
             fi
 
-            if [[ "$flag_type" == "bool" ]]; then
-                if [[ -n "$flag_value" && "$flag_value" != "true" && "$flag_value" != "false" ]]; then
-                    echo -e "${CLI_COLOR_RED}Error: Invalid value for boolean flag --${flag_name}. Expected 'true' or 'false'.${CLI_COLOR_RESET}" >&2
-                    exit "$CLI_EX_USAGE"
-                fi
-                CLI_PARSED_FLAGS["${CLI_CURRENT_COMMAND}_${flag_name}"]="${flag_value:-true}"
-_CLI_EXPLICIT["${CLI_CURRENT_COMMAND}_${flag_name}"]=1 # Default to true if no value provided
-            else # string type
-                if [[ -n "$flag_value" ]]; then
-                    CLI_PARSED_FLAGS["${CLI_CURRENT_COMMAND}_${flag_name}"]="$flag_value"
-_CLI_EXPLICIT["${CLI_CURRENT_COMMAND}_${flag_name}"]=1
-                else
-                    # Check next argument for value, ensuring it's not another flag
-                    if (( i + 1 < ${#cmd_args[@]} )) && [[ "${cmd_args[$((i+1))]}" != --* && "${cmd_args[$((i+1))]}" != -* ]]; then
-                        CLI_PARSED_FLAGS["${CLI_CURRENT_COMMAND}_${flag_name}"]="${cmd_args[$((i+1))]}"
-_CLI_EXPLICIT["${CLI_CURRENT_COMMAND}_${flag_name}"]=1
-                        i=$((i + 1)) # Consume the next argument
-                    else
-                        echo -e "${CLI_COLOR_RED}Error: Flag '--${flag_name}' requires a value.${CLI_COLOR_RESET}" >&2
-                        cli_display_help "$CLI_CURRENT_COMMAND"
+            case "$flag_type" in
+                count)
+                    local _ck="${CLI_CURRENT_COMMAND}_${flag_name}"
+                    CLI_PARSED_FLAGS["$_ck"]="$(( ${CLI_PARSED_FLAGS["$_ck"]:-0} + 1 ))"
+                    _CLI_EXPLICIT["$_ck"]=1 ;;
+                bool)
+                    if [[ -n "$flag_value" && "$flag_value" != "true" && "$flag_value" != "false" ]]; then
+                        echo -e "${CLI_COLOR_RED}Error: Invalid value for boolean flag --${flag_name}. Expected 'true' or 'false'.${CLI_COLOR_RESET}" >&2
                         exit "$CLI_EX_USAGE"
                     fi
-                fi
-            fi
+                    CLI_PARSED_FLAGS["${CLI_CURRENT_COMMAND}_${flag_name}"]="${flag_value:-true}"
+                    _CLI_EXPLICIT["${CLI_CURRENT_COMMAND}_${flag_name}"]=1 ;;
+                *)
+                    local _val="${flag_value}"
+                    if [[ -z "$_val" ]]; then
+                        if (( i + 1 < ${#cmd_args[@]} )) && [[ "${cmd_args[$((i+1))]}" != --* && "${cmd_args[$((i+1))]}" != -* ]]; then
+                            _val="${cmd_args[$((i+1))]}"
+                            i=$((i + 1))
+                        else
+                            echo -e "${CLI_COLOR_RED}Error: Flag '--${flag_name}' requires a value.${CLI_COLOR_RESET}" >&2
+                            cli_display_help "$CLI_CURRENT_COMMAND"
+                            exit "$CLI_EX_USAGE"
+                        fi
+                    fi
+                    if ! _cli_validate_flag_value "$flag_type" "$flag_name" "$_val"; then
+                        exit "$CLI_EX_USAGE"
+                    fi
+                    local _tk="${CLI_CURRENT_COMMAND}_${flag_name}"
+                    if [[ "$flag_type" == "slice" && -n "${CLI_PARSED_FLAGS["$_tk"]:-}" ]]; then
+                        CLI_PARSED_FLAGS["$_tk"]="${CLI_PARSED_FLAGS["$_tk"]},${_val}"
+                    else
+                        CLI_PARSED_FLAGS["$_tk"]="$_val"
+                    fi
+                    _CLI_EXPLICIT["$_tk"]=1 ;;
+            esac
             parsed=true
         # Try to parse as short flag (-f)
         elif [[ "$arg" == -* && "$arg" != "-" ]]; then
@@ -346,26 +360,38 @@ _CLI_EXPLICIT["${CLI_CURRENT_COMMAND}_${_sfound}"]=1
                     exit "$CLI_EX_USAGE"
                 fi
 
-                if [[ "$found_flag_type" == "bool" ]]; then
-                    CLI_PARSED_FLAGS["${CLI_CURRENT_COMMAND}_${found_flag_name}"]="true"
-_CLI_EXPLICIT["${CLI_CURRENT_COMMAND}_${found_flag_name}"]=1
-                else # string type
-                    # If it's a string flag, it must be the last short char in a group
-                    if (( j + 1 < ${#short_chars} )); then
-                        echo -e "${CLI_COLOR_RED}Error: String flag '-${char}' must be the last in a short flag group (e.g., -abc is ok if c is string, -acb is not).${CLI_COLOR_RESET}" >&2
-                        exit 1
-                    fi
-                    # Check next argument for value, ensuring it's not another flag
-                    if (( i + 1 < ${#cmd_args[@]} )) && [[ "${cmd_args[$((i+1))]}" != --* && "${cmd_args[$((i+1))]}" != -* ]]; then
-                        CLI_PARSED_FLAGS["${CLI_CURRENT_COMMAND}_${found_flag_name}"]="${cmd_args[$((i+1))]}"
-_CLI_EXPLICIT["${CLI_CURRENT_COMMAND}_${found_flag_name}"]=1
-                        i=$((i + 1)) # Consume next argument
-                    else
-                        echo -e "${CLI_COLOR_RED}Error: Flag '-${char}' requires a value.${CLI_COLOR_RESET}" >&2
-                        cli_display_help "$CLI_CURRENT_COMMAND"
-                        exit "$CLI_EX_USAGE"
-                    fi
-                fi
+                case "$found_flag_type" in
+                    count)
+                        local _ck2="${CLI_CURRENT_COMMAND}_${found_flag_name}"
+                        CLI_PARSED_FLAGS["$_ck2"]="$(( ${CLI_PARSED_FLAGS["$_ck2"]:-0} + 1 ))"
+                        _CLI_EXPLICIT["$_ck2"]=1 ;;
+                    bool)
+                        CLI_PARSED_FLAGS["${CLI_CURRENT_COMMAND}_${found_flag_name}"]="true"
+                        _CLI_EXPLICIT["${CLI_CURRENT_COMMAND}_${found_flag_name}"]=1 ;;
+                    *)
+                        if (( j + 1 < ${#short_chars} )); then
+                            echo -e "${CLI_COLOR_RED}Error: Flag '-${char}' requires a value and must be the last in a short flag group.${CLI_COLOR_RESET}" >&2
+                            exit "$CLI_EX_USAGE"
+                        fi
+                        if (( i + 1 < ${#cmd_args[@]} )) && [[ "${cmd_args[$((i+1))]}" != --* && "${cmd_args[$((i+1))]}" != -* ]]; then
+                            local _nv2="${cmd_args[$((i+1))]}"
+                            if ! _cli_validate_flag_value "$found_flag_type" "$found_flag_name" "$_nv2"; then
+                                exit "$CLI_EX_USAGE"
+                            fi
+                            local _tk2="${CLI_CURRENT_COMMAND}_${found_flag_name}"
+                            if [[ "$found_flag_type" == "slice" && -n "${CLI_PARSED_FLAGS["$_tk2"]:-}" ]]; then
+                                CLI_PARSED_FLAGS["$_tk2"]="${CLI_PARSED_FLAGS["$_tk2"]},${_nv2}"
+                            else
+                                CLI_PARSED_FLAGS["$_tk2"]="$_nv2"
+                            fi
+                            _CLI_EXPLICIT["$_tk2"]=1
+                            i=$((i + 1))
+                        else
+                            echo -e "${CLI_COLOR_RED}Error: Flag '-${char}' requires a value.${CLI_COLOR_RESET}" >&2
+                            cli_display_help "$CLI_CURRENT_COMMAND"
+                            exit "$CLI_EX_USAGE"
+                        fi ;;
+                esac
             done
             parsed=true
         fi
@@ -479,6 +505,12 @@ _cli_validate_args() {
 }
 
 cli_run() {
+    # 内部补全：原样接收参数，不做 flag 解析
+    if [[ "${1:-}" == "__complete" ]]; then
+        shift
+        cli__complete_func "$@"
+        return $?
+    fi
     cli_reset
     _cli_parse_args "$@"
 
@@ -492,6 +524,12 @@ cli_run() {
         CLI_LOG_LEVEL=3
         set -x
     fi
+    # --generate-completion：输出 bash 补全脚本后退出
+    if [[ "$(cli_get_global_flag generate-completion)" == "true" ]]; then
+        _cli_emit_completion
+        exit "$CLI_EX_OK"
+    fi
+
     # 弃用提示
     _cli_check_deprecation "$CLI_CURRENT_COMMAND"
 
@@ -514,8 +552,74 @@ cli_run() {
         exit 1
     fi
 
+    # PreRun hooks（root → 当前命令）
+    _cli_run_hooks pre "$CLI_CURRENT_COMMAND"
+
     # Execute the command function with positional arguments
     "$func_to_execute" "${CLI_POSITIONAL_ARGS[@]}"
+    local _cli_rc=$?
+
+    # PostRun hooks（当前命令 → root）
+    _cli_run_hooks post "$CLI_CURRENT_COMMAND"
+    return "$_cli_rc"
+}
+
+# 生成 bash 补全脚本
+_cli_emit_completion() {
+    local bin fn
+    bin="$(basename "$0")"           # 实际执行名（保留 .sh）
+    fn="${bin//[^a-zA-Z0-9_]/_}"     # 合法函数名
+    printf '%s\n' \
+        "# bash completion for ${bin} (generated by bash-cli)" \
+        "_${fn}_completion() {" \
+        "    local IFS=\$'\\n'" \
+        "    local _bin=\"${bin}\"" \
+        "    [[ -x \"./${bin}\" ]] && _bin=\"./${bin}\"" \
+        "    COMPREPLY=( \$(\"\$_bin\" __complete \"\${COMP_WORDS[@]:1:COMP_CWORD}\" 2>/dev/null) )" \
+        "}" \
+        "complete -o nosort -o bashdefault -o default -F _${fn}_completion ${bin}"
+}
+
+# 内部补全命令（隐藏）：根据已输入片段输出候选
+cli__complete_func() {
+    local -a words=("$@")
+    local cur="" path="root" i w cand
+    (( ${#words[@]} > 0 )) && cur="${words[${#words[@]}-1]}"
+    for ((i=0; i<${#words[@]}-1; i++)); do
+        w="${words[$i]}"
+        [[ "$w" == -* ]] && continue
+        if [[ "$path" == "root" ]]; then cand="$w"; else cand="${path}.${w}"; fi
+        if [[ -v CLI_COMMANDS["$cand"] ]]; then path="$cand"
+        elif [[ -v _CLI_ALIASES["$cand"] ]]; then path="${_CLI_ALIASES["$cand"]}"
+        fi
+    done
+
+    local -a out=()
+    local k fl sc parent
+    if [[ "$cur" != -* ]]; then
+        for k in "${!CLI_COMMANDS[@]}"; do
+            [[ "$k" == "root" ]] && continue
+            [[ -v _CLI_HIDDEN_CMD["$k"] ]] && continue
+            if [[ "$k" == *.* ]]; then parent="${k%.*}"; else parent="root"; fi
+            [[ "$parent" == "$path" ]] || continue
+            [[ -n "$cur" && "${k##*.}" != "$cur"* ]] && continue
+            out+=("${k##*.}")
+        done
+    fi
+    if [[ -z "$cur" || "$cur" == -* ]]; then
+        for k in "${!CLI_FLAGS[@]}"; do
+            [[ -v _CLI_HIDDEN_FLAG["$k"] ]] && continue
+            [[ "${k%_*}" == "$path" || "${k%_*}" == "root" ]] || continue
+            fl="--${k#*_}"
+            [[ -n "$cur" && "$fl" != "$cur"* ]] || out+=("$fl")
+            sc="${CLI_FLAG_SHORT_CHARS["$k"]:-}"
+            [[ -n "$sc" ]] || continue
+            fl="-$sc"
+            [[ -n "$cur" && "$fl" != "$cur"* ]] || out+=("$fl")
+        done
+    fi
+    (( ${#out[@]} == 0 )) && return 0
+    printf '%s\n' "${out[@]}" | awk '!seen[$0]++'
 }
 
 # --- Code Generation Tool Functions ---

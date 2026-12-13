@@ -391,10 +391,10 @@ NO_COLOR=1 mycli --help    # 无颜色
 | **互斥 flag 组** | ✅ | ✅ `cli_mutually_exclusive` |
 | **帮助分组** | ✅ | ✅ `cli_set_group` |
 | 命令弃用标记 | ✅ | ✅ `cli_deprecate` |
-| 全局/持久 flag 继承到子命令 | ✅ | ⚠️ 仅 root 级全局（子命令级持久 flag 待做） |
-| 更多 flag 类型（int/duration/stringSlice/count） | ✅ | ⚠️ 目前 string/bool（待扩展） |
-| **Shell 补全（bash/zsh/fish）** | ✅ | ❌ 未实现（下一优先级） |
-| Hook（PreRun/PostRun 等） | ✅ | ❌ 未实现 |
+| **持久 flag 继承到子命令** | ✅ | ✅ `cli_register_persistent_flag` |
+| **flag 类型 int/duration/count/slice** | ✅ | ✅ 已支持 |
+| **Shell 补全（bash）** | ✅ | ✅ `--generate-completion` |
+| **Hook（PreRun/PostRun）** | ✅ | ✅ `cli_set_hook` |
 | 文档生成（man/markdown） | ✅ | ❌ 未实现 |
 | 配置中心（viper） | ✅ | ❌ 未实现 |
 
@@ -411,4 +411,10 @@ cli_expect_args "deploy" 1 3                    # 1~3 个位置参数
 cli_mutually_exclusive "deploy" "out" json yaml # json/yaml 互斥
 cli_set_group "deploy" "运维"                    # 帮助分组
 cli_deprecate "oldcmd" "请改用 deploy"           # 弃用告警
+cli_register_persistent_flag "root" json "" "false" "JSON 输出" "bool" "false"  # 全局继承
+cli_register_flag "job" "retries" "r" "3" "重试" "int" "false"                 # 类型校验
+cli_register_flag "job" "tags" "" "" "标签" "slice" "false"                   # 可重复
+cli_set_hook "root" pre preflight && cli_set_hook "job" post report           # hooks
+cli_set_group_order "查看" "操作"                                              # 分组顺序
+./mycli --generate-completion > /etc/bash_completion.d/mycli                 # 补全
 ```

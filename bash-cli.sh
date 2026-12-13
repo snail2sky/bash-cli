@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # bash-cli.sh — 版本由 build.sh 从仓库根 VERSION 文件注入（勿手改下一行）
-CLI_BASH_CLI_VERSION="1.3.0"
+CLI_BASH_CLI_VERSION="1.4.0"
 # A robust, modular, and easy-to-use Bash Command Line Interface (CLI) framework (Bash 4.x+ required).
 
 if [[ -z "${BASH_VERSINFO[0]:-}" || "${BASH_VERSINFO[0]}" -lt 4 ]]; then
@@ -181,8 +181,6 @@ _bundler_get_abs_path() {
     if [[ -z "$abs_path" || ! -f "$abs_path" ]]; then
         # Fallback to direct concatenation if resolution methods fail, then check existence
         local simple_concat_path="${base_dir}/${target_path}"
-        # Clean up potential // or /./ or /../
-        simple_concat_path=$(echo "$simple_concat_path" | sed -E 's/\/\.\/|\/[^\/]+\/\.\.\/|\/\/\//g' | sed 's/\/\.$//' | sed 's/[^/]\/\.\.$//') # Simplified canonicalization
         if [[ -f "$simple_concat_path" ]]; then
             abs_path="$simple_concat_path"
         else
@@ -293,7 +291,15 @@ _bundler_extract_and_queue_content() {
     for sourced_file in "${temp_sourced_files[@]}"; do
         local resolved_source_path=""
         # Handle $(dirname "$0") in source paths. This is a common pattern.
-        if [[ "$sourced_file" == *"\$(dirname \"\$0\")"* ]]; then
+        # shellcheck disable=SC2016  # ${CLI_HOME} 在此为字面量模式，不展开
+        if [[ "$sourced_file" == *'${CLI_HOME}'* ]]; then
+            # 新模板：source "${CLI_HOME}/xxx" —— CLI_HOME 即当前文件所在目录
+              # shellcheck disable=SC2016
+              local _sf _home_pat='${CLI_HOME}'
+            _sf="$(printf '%s' "$sourced_file" | tr -d "\"'")"
+            _sf="${_sf//"$_home_pat"/$source_resolution_dir}"
+            resolved_source_path=$(_bundler_get_abs_path "$_sf" "$source_resolution_dir")
+        elif [[ "$sourced_file" == *"\$(dirname \"\$0\")"* ]]; then
             # Replace $(dirname "$0") with the absolute path of the *current file being processed*
             local temp_path_with_base="${sourced_file//\$(dirname \"\$0\")/$source_resolution_dir}"
             temp_path_with_base=$(echo "$temp_path_with_base" | sed 's/\/\//\//g') # Clean up potential double slashes
@@ -450,13 +456,120 @@ cli_mutually_exclusive() {
 
 # 帮助分组：给命令归类（root 帮助里分组展示）
 declare -A _CLI_CMD_GROUP=()
+declare -a _CLI_GROUP_ORDER=()
 cli_set_group() { _CLI_CMD_GROUP["$1"]="$2"; }
+# 显式指定帮助分组的显示顺序
+cli_set_group_order() { _CLI_GROUP_ORDER=("$@"); }
 
 # 解析别名 → 真实命令路径
 _cli_resolve_alias() {
     local p="$1"
     [[ -v _CLI_ALIASES["$p"] ]] && echo "${_CLI_ALIASES["$p"]}" || echo "$p"
 }
+
+# ── v1.4.0：持久 flag / Hooks / 补全 ─────────────────────────
+declare -A _CLI_INHERIT_FLAGS=()   # cmd → 空格分隔的 flag 名（继承给所有子孙命令）
+declare -A _CLI_HOOK_PRE=()        # cmd → 函数名（执行前）
+declare -A _CLI_HOOK_POST=()       # cmd → 函数名（执行后）
+
+# 注册“持久 flag”：在 cmd 上注册，并自动继承给其所有子孙命令
+# 用法: cli_register_persistent_flag <cmd> <name> <short> <default> <desc> <type> <required>
+cli_register_persistent_flag() {
+    local cmd="$1"; shift
+    cli_register_flag "$cmd" "$@"
+    local fname="$1"
+    _CLI_INHERIT_FLAGS["$cmd"]="${_CLI_INHERIT_FLAGS["$cmd"]:-} ${fname}"
+}
+
+# 注册 Hook：<cmd> <pre|post> <function>
+cli_set_hook() {
+    case "$2" in
+        pre)  _CLI_HOOK_PRE["$1"]="$3" ;;
+        post) _CLI_HOOK_POST["$1"]="$3" ;;
+        *) echo "cli_set_hook: 第二个参数必须是 pre 或 post" >&2; return 1 ;;
+    esac
+}
+
+# 把祖先命令的持久 flag 物化到当前命令（在解析出命令路径后调用）
+_cli_apply_inherited_flags() {
+    local cmd="$1" anc key f
+    # 收集祖先链（root → 父 → ... → cmd）
+    local -a chain=()
+    local cur="$cmd"
+    while [[ "$cur" != "root" && -n "$cur" ]]; do
+        chain=("$cur" "${chain[@]}")
+        [[ "$cur" == *.* ]] && cur="${cur%.*}" || cur="root"
+    done
+    chain=("root" "${chain[@]}")
+    for anc in "${chain[@]}"; do
+        [[ -n "${_CLI_INHERIT_FLAGS["$anc"]:-}" ]] || continue
+        for f in ${_CLI_INHERIT_FLAGS["$anc"]}; do
+            [[ -v CLI_FLAGS["${cmd}_${f}"] ]] && continue   # 已单独注册则跳过
+            [[ -v CLI_FLAGS["${anc}_${f}"] ]] || continue
+            local src="${anc}_${f}" dst="${cmd}_${f}"
+            CLI_FLAGS["$dst"]="${CLI_FLAGS["$src"]}"
+            CLI_FLAG_DESCRIPTIONS["$dst"]="${CLI_FLAG_DESCRIPTIONS["$src"]}"
+            CLI_FLAG_SHORT_CHARS["$dst"]="${CLI_FLAG_SHORT_CHARS["$src"]}"
+            CLI_FLAG_TYPES["$dst"]="${CLI_FLAG_TYPES["$src"]}"
+            CLI_FLAG_DEFAULT_VALUES["$dst"]="${CLI_FLAG_DEFAULT_VALUES["$src"]}"
+            CLI_FLAG_REQUIRED["$dst"]="${CLI_FLAG_REQUIRED["$src"]}"
+        done
+    done
+    _cli_build_flag_index
+}
+
+# 执行 Hook 链：pre 从 root 往下，post 从 cmd 往上
+_cli_run_hooks() {
+    local phase="$1" cmd="$2"
+    local -a chain=()
+    local cur="$cmd"
+    while [[ "$cur" != "root" && -n "$cur" ]]; do
+        chain=("$cur" "${chain[@]}")
+        [[ "$cur" == *.* ]] && cur="${cur%.*}" || cur="root"
+    done
+    chain=("root" "${chain[@]}")
+    if [[ "$phase" == "pre" ]]; then
+        for c in "${chain[@]}"; do
+            local fn="${_CLI_HOOK_PRE["$c"]:-}"
+            [[ -n "$fn" ]] && declare -F "$fn" >/dev/null && "$fn"
+        done
+    else
+        local -a rev=()
+        for c in "${chain[@]}"; do rev=("$c" "${rev[@]}"); done
+        for c in "${rev[@]}"; do
+            local fn="${_CLI_HOOK_POST["$c"]:-}"
+            [[ -n "$fn" ]] && declare -F "$fn" >/dev/null && "$fn"
+        done
+    fi
+}
+
+# flag 值类型校验：成功返回 0
+_cli_validate_flag_value() {
+    local type="$1" name="$2" val="$3"
+    case "$type" in
+        string|bool) return 0 ;;
+        int)
+            [[ "$val" =~ ^-?[0-9]+$ ]] && return 0
+            echo -e "${CLI_COLOR_RED}Error: flag --${name} expects an integer, got '${val}'.${CLI_COLOR_RESET}" >&2
+            return 1 ;;
+        duration)
+            [[ "$val" =~ ^([0-9]+(\.[0-9]+)?(ns|us|µs|ms|s|m|h))+$ ]] && return 0
+            echo -e "${CLI_COLOR_RED}Error: flag --${name} expects a duration (e.g. 30s, 5m, 1h30m), got '${val}'.${CLI_COLOR_RESET}" >&2
+            return 1 ;;
+        count|slice) return 0 ;;
+        *)
+            echo -e "${CLI_COLOR_RED}Error: unknown flag type '${type}' for --${name}.${CLI_COLOR_RESET}" >&2
+            return 1 ;;
+    esac
+}
+
+# ── 框架内置：补全支持（在任何项目里都可用）───────────────
+# 隐藏命令 __complete：供 bash 补全脚本调用
+cli_register_command "__complete" "cli__complete_func" "internal completion" "" ""
+cli_hide_command "__complete"
+# 隐藏全局 flag：输出 bash 补全脚本
+cli_register_global_flag "generate-completion" "" "false" "Print bash completion script and exit." "bool" "false"
+cli_hide_flag "root" "generate-completion"
 _cli_wrap() {
     local text="$1"
     local indent="  "
@@ -521,6 +634,7 @@ cli_display_help() {
     # Available Commands
     local sub_commands=()
     for key in "${!CLI_COMMANDS[@]}"; do
+        [[ -v _CLI_HIDDEN_CMD["$key"] ]] && continue   # 隐藏命令不进列表
         if [[ "$key" != "root" ]]; then # 'root' is not a sub-command to itself
             if [[ "$cmd_path" == "root" ]]; then
                 # Find top-level commands (e.g., "user", not "user.add")
@@ -545,18 +659,52 @@ cli_display_help() {
 
     if [[ ${#sub_commands[@]} -gt 0 ]]; then
         echo -e "${CLI_COLOR_BOLD}$(_cli_t available_commands)${CLI_COLOR_RESET}"
-        local _last_group="" _cur_group _sub_display
+        # 分组归桶：同组命令连续输出，组只出现一次
+        local -a _g_order=() _g_plain=()
+        local -A _g_bucket=()
+        local sub_cmd _g _disp
         for sub_cmd in "${sub_commands[@]}"; do
-            [[ -v _CLI_HIDDEN_CMD["$sub_cmd"] ]] && continue   # 隐藏命令
-            _cur_group="${_CLI_CMD_GROUP["$sub_cmd"]:-}"
-            if [[ "$cmd_path" == "root" && -n "$_cur_group" && "$_cur_group" != "$_last_group" ]]; then
-                printf "\n  %s:\n" "$_cur_group"
-                _last_group="$_cur_group"
+            [[ -v _CLI_HIDDEN_CMD["$sub_cmd"] ]] && continue
+            _g="${_CLI_CMD_GROUP["$sub_cmd"]:-}"
+            if [[ "$cmd_path" != "root" || -z "$_g" ]]; then
+                _g_plain+=("$sub_cmd")
+            else
+                if [[ ! -v _g_bucket["$_g"] ]]; then
+                    _g_order+=("$_g")
+                    _g_bucket["$_g"]=""
+                fi
+                _g_bucket["$_g"]+="$sub_cmd"$'\n'
             fi
-            local sub_cmd_short_desc="${CLI_COMMAND_DESCRIPTIONS["$sub_cmd"]}"
-            _sub_display="${sub_cmd#"$cmd_path".}" # Remove parent path for display
-            [[ "$cmd_path" == "root" ]] && _sub_display="$sub_cmd"
-            printf "  %-20s %s\n" "$_sub_display" "$sub_cmd_short_desc"
+        done
+        for _g in "${_g_plain[@]}"; do
+            _disp="${_g#"$cmd_path".}"
+            [[ "$cmd_path" == "root" ]] && _disp="$_g"
+            printf "  %-20s %s\n" "$_disp" "${CLI_COMMAND_DESCRIPTIONS["$_g"]}"
+        done
+        # 若声明了显式顺序，按其排序
+        if (( ${#_CLI_GROUP_ORDER[@]} > 0 )); then
+            local -a _g_sorted=() _g_rest=()
+            local _want _found
+            for _want in "${_CLI_GROUP_ORDER[@]}"; do
+                _found=0
+                for _g in "${_g_order[@]}"; do [[ "$_g" == "$_want" ]] && _found=1; done
+                (( _found )) && _g_sorted+=("$_want")
+            done
+            for _g in "${_g_order[@]}"; do
+                _found=0
+                for _want in "${_CLI_GROUP_ORDER[@]}"; do [[ "$_g" == "$_want" ]] && _found=1; done
+                (( _found )) || _g_rest+=("$_g")
+            done
+            _g_order=("${_g_sorted[@]}" "${_g_rest[@]}")
+        fi
+        local _line
+        for _g in "${_g_order[@]}"; do
+            echo ""
+            printf "  %s:\n" "$_g"
+            while IFS= read -r _line; do
+                [[ -z "$_line" ]] && continue
+                printf "  %-20s %s\n" "$_line" "${CLI_COMMAND_DESCRIPTIONS["$_line"]}"
+            done <<< "${_g_bucket["$_g"]}"
         done
         echo ""
     fi
@@ -566,6 +714,7 @@ cli_display_help() {
         local _any_orphan=false _o
         for _o in "${!CLI_COMMANDS[@]}"; do
             [[ "$_o" == "root" ]] && continue
+            [[ -v _CLI_HIDDEN_CMD["$_o"] ]] && continue   # 框架内置命令不算"有命令"
             [[ "$_o" == *.* ]] && { _any_orphan=true; break; }
         done
         if [[ "$_any_orphan" == "false" ]]; then
@@ -640,6 +789,7 @@ cli_display_help() {
     if [[ ${#all_flag_keys[@]} -gt 0 ]]; then
         for flag_key_for_display in "${all_flag_keys[@]}"; do
             local _fk_name="${flag_key_for_display#*_}"
+            [[ -v _CLI_HIDDEN_FLAG["$flag_key_for_display"] ]] && continue
             [[ -v _CLI_HIDDEN_FLAG["${cmd_path}_${_fk_name}"] ]] && continue
             local current_flag_name=""
             local current_short_char=""
@@ -902,6 +1052,9 @@ _cli_parse_args() {
     fi
 
 
+    # 物化继承的持久 flag（祖先命令的 flag 对子命令可用）
+    _cli_apply_inherited_flags "$CLI_CURRENT_COMMAND"
+
     # Initialize parsed flags with empty strings to avoid issues
     # We do this for all potential flags for the current command context (local and global)
     local relevant_flag_keys=()
@@ -983,30 +1136,41 @@ _cli_parse_args() {
                 exit "$CLI_EX_USAGE"
             fi
 
-            if [[ "$flag_type" == "bool" ]]; then
-                if [[ -n "$flag_value" && "$flag_value" != "true" && "$flag_value" != "false" ]]; then
-                    echo -e "${CLI_COLOR_RED}Error: Invalid value for boolean flag --${flag_name}. Expected 'true' or 'false'.${CLI_COLOR_RESET}" >&2
-                    exit "$CLI_EX_USAGE"
-                fi
-                CLI_PARSED_FLAGS["${CLI_CURRENT_COMMAND}_${flag_name}"]="${flag_value:-true}"
-_CLI_EXPLICIT["${CLI_CURRENT_COMMAND}_${flag_name}"]=1 # Default to true if no value provided
-            else # string type
-                if [[ -n "$flag_value" ]]; then
-                    CLI_PARSED_FLAGS["${CLI_CURRENT_COMMAND}_${flag_name}"]="$flag_value"
-_CLI_EXPLICIT["${CLI_CURRENT_COMMAND}_${flag_name}"]=1
-                else
-                    # Check next argument for value, ensuring it's not another flag
-                    if (( i + 1 < ${#cmd_args[@]} )) && [[ "${cmd_args[$((i+1))]}" != --* && "${cmd_args[$((i+1))]}" != -* ]]; then
-                        CLI_PARSED_FLAGS["${CLI_CURRENT_COMMAND}_${flag_name}"]="${cmd_args[$((i+1))]}"
-_CLI_EXPLICIT["${CLI_CURRENT_COMMAND}_${flag_name}"]=1
-                        i=$((i + 1)) # Consume the next argument
-                    else
-                        echo -e "${CLI_COLOR_RED}Error: Flag '--${flag_name}' requires a value.${CLI_COLOR_RESET}" >&2
-                        cli_display_help "$CLI_CURRENT_COMMAND"
+            case "$flag_type" in
+                count)
+                    local _ck="${CLI_CURRENT_COMMAND}_${flag_name}"
+                    CLI_PARSED_FLAGS["$_ck"]="$(( ${CLI_PARSED_FLAGS["$_ck"]:-0} + 1 ))"
+                    _CLI_EXPLICIT["$_ck"]=1 ;;
+                bool)
+                    if [[ -n "$flag_value" && "$flag_value" != "true" && "$flag_value" != "false" ]]; then
+                        echo -e "${CLI_COLOR_RED}Error: Invalid value for boolean flag --${flag_name}. Expected 'true' or 'false'.${CLI_COLOR_RESET}" >&2
                         exit "$CLI_EX_USAGE"
                     fi
-                fi
-            fi
+                    CLI_PARSED_FLAGS["${CLI_CURRENT_COMMAND}_${flag_name}"]="${flag_value:-true}"
+                    _CLI_EXPLICIT["${CLI_CURRENT_COMMAND}_${flag_name}"]=1 ;;
+                *)
+                    local _val="${flag_value}"
+                    if [[ -z "$_val" ]]; then
+                        if (( i + 1 < ${#cmd_args[@]} )) && [[ "${cmd_args[$((i+1))]}" != --* && "${cmd_args[$((i+1))]}" != -* ]]; then
+                            _val="${cmd_args[$((i+1))]}"
+                            i=$((i + 1))
+                        else
+                            echo -e "${CLI_COLOR_RED}Error: Flag '--${flag_name}' requires a value.${CLI_COLOR_RESET}" >&2
+                            cli_display_help "$CLI_CURRENT_COMMAND"
+                            exit "$CLI_EX_USAGE"
+                        fi
+                    fi
+                    if ! _cli_validate_flag_value "$flag_type" "$flag_name" "$_val"; then
+                        exit "$CLI_EX_USAGE"
+                    fi
+                    local _tk="${CLI_CURRENT_COMMAND}_${flag_name}"
+                    if [[ "$flag_type" == "slice" && -n "${CLI_PARSED_FLAGS["$_tk"]:-}" ]]; then
+                        CLI_PARSED_FLAGS["$_tk"]="${CLI_PARSED_FLAGS["$_tk"]},${_val}"
+                    else
+                        CLI_PARSED_FLAGS["$_tk"]="$_val"
+                    fi
+                    _CLI_EXPLICIT["$_tk"]=1 ;;
+            esac
             parsed=true
         # Try to parse as short flag (-f)
         elif [[ "$arg" == -* && "$arg" != "-" ]]; then
@@ -1061,26 +1225,38 @@ _CLI_EXPLICIT["${CLI_CURRENT_COMMAND}_${_sfound}"]=1
                     exit "$CLI_EX_USAGE"
                 fi
 
-                if [[ "$found_flag_type" == "bool" ]]; then
-                    CLI_PARSED_FLAGS["${CLI_CURRENT_COMMAND}_${found_flag_name}"]="true"
-_CLI_EXPLICIT["${CLI_CURRENT_COMMAND}_${found_flag_name}"]=1
-                else # string type
-                    # If it's a string flag, it must be the last short char in a group
-                    if (( j + 1 < ${#short_chars} )); then
-                        echo -e "${CLI_COLOR_RED}Error: String flag '-${char}' must be the last in a short flag group (e.g., -abc is ok if c is string, -acb is not).${CLI_COLOR_RESET}" >&2
-                        exit 1
-                    fi
-                    # Check next argument for value, ensuring it's not another flag
-                    if (( i + 1 < ${#cmd_args[@]} )) && [[ "${cmd_args[$((i+1))]}" != --* && "${cmd_args[$((i+1))]}" != -* ]]; then
-                        CLI_PARSED_FLAGS["${CLI_CURRENT_COMMAND}_${found_flag_name}"]="${cmd_args[$((i+1))]}"
-_CLI_EXPLICIT["${CLI_CURRENT_COMMAND}_${found_flag_name}"]=1
-                        i=$((i + 1)) # Consume next argument
-                    else
-                        echo -e "${CLI_COLOR_RED}Error: Flag '-${char}' requires a value.${CLI_COLOR_RESET}" >&2
-                        cli_display_help "$CLI_CURRENT_COMMAND"
-                        exit "$CLI_EX_USAGE"
-                    fi
-                fi
+                case "$found_flag_type" in
+                    count)
+                        local _ck2="${CLI_CURRENT_COMMAND}_${found_flag_name}"
+                        CLI_PARSED_FLAGS["$_ck2"]="$(( ${CLI_PARSED_FLAGS["$_ck2"]:-0} + 1 ))"
+                        _CLI_EXPLICIT["$_ck2"]=1 ;;
+                    bool)
+                        CLI_PARSED_FLAGS["${CLI_CURRENT_COMMAND}_${found_flag_name}"]="true"
+                        _CLI_EXPLICIT["${CLI_CURRENT_COMMAND}_${found_flag_name}"]=1 ;;
+                    *)
+                        if (( j + 1 < ${#short_chars} )); then
+                            echo -e "${CLI_COLOR_RED}Error: Flag '-${char}' requires a value and must be the last in a short flag group.${CLI_COLOR_RESET}" >&2
+                            exit "$CLI_EX_USAGE"
+                        fi
+                        if (( i + 1 < ${#cmd_args[@]} )) && [[ "${cmd_args[$((i+1))]}" != --* && "${cmd_args[$((i+1))]}" != -* ]]; then
+                            local _nv2="${cmd_args[$((i+1))]}"
+                            if ! _cli_validate_flag_value "$found_flag_type" "$found_flag_name" "$_nv2"; then
+                                exit "$CLI_EX_USAGE"
+                            fi
+                            local _tk2="${CLI_CURRENT_COMMAND}_${found_flag_name}"
+                            if [[ "$found_flag_type" == "slice" && -n "${CLI_PARSED_FLAGS["$_tk2"]:-}" ]]; then
+                                CLI_PARSED_FLAGS["$_tk2"]="${CLI_PARSED_FLAGS["$_tk2"]},${_nv2}"
+                            else
+                                CLI_PARSED_FLAGS["$_tk2"]="$_nv2"
+                            fi
+                            _CLI_EXPLICIT["$_tk2"]=1
+                            i=$((i + 1))
+                        else
+                            echo -e "${CLI_COLOR_RED}Error: Flag '-${char}' requires a value.${CLI_COLOR_RESET}" >&2
+                            cli_display_help "$CLI_CURRENT_COMMAND"
+                            exit "$CLI_EX_USAGE"
+                        fi ;;
+                esac
             done
             parsed=true
         fi
@@ -1194,6 +1370,12 @@ _cli_validate_args() {
 }
 
 cli_run() {
+    # 内部补全：原样接收参数，不做 flag 解析
+    if [[ "${1:-}" == "__complete" ]]; then
+        shift
+        cli__complete_func "$@"
+        return $?
+    fi
     cli_reset
     _cli_parse_args "$@"
 
@@ -1207,6 +1389,12 @@ cli_run() {
         CLI_LOG_LEVEL=3
         set -x
     fi
+    # --generate-completion：输出 bash 补全脚本后退出
+    if [[ "$(cli_get_global_flag generate-completion)" == "true" ]]; then
+        _cli_emit_completion
+        exit "$CLI_EX_OK"
+    fi
+
     # 弃用提示
     _cli_check_deprecation "$CLI_CURRENT_COMMAND"
 
@@ -1229,8 +1417,74 @@ cli_run() {
         exit 1
     fi
 
+    # PreRun hooks（root → 当前命令）
+    _cli_run_hooks pre "$CLI_CURRENT_COMMAND"
+
     # Execute the command function with positional arguments
     "$func_to_execute" "${CLI_POSITIONAL_ARGS[@]}"
+    local _cli_rc=$?
+
+    # PostRun hooks（当前命令 → root）
+    _cli_run_hooks post "$CLI_CURRENT_COMMAND"
+    return "$_cli_rc"
+}
+
+# 生成 bash 补全脚本
+_cli_emit_completion() {
+    local bin fn
+    bin="$(basename "$0")"           # 实际执行名（保留 .sh）
+    fn="${bin//[^a-zA-Z0-9_]/_}"     # 合法函数名
+    printf '%s\n' \
+        "# bash completion for ${bin} (generated by bash-cli)" \
+        "_${fn}_completion() {" \
+        "    local IFS=\$'\\n'" \
+        "    local _bin=\"${bin}\"" \
+        "    [[ -x \"./${bin}\" ]] && _bin=\"./${bin}\"" \
+        "    COMPREPLY=( \$(\"\$_bin\" __complete \"\${COMP_WORDS[@]:1:COMP_CWORD}\" 2>/dev/null) )" \
+        "}" \
+        "complete -o nosort -o bashdefault -o default -F _${fn}_completion ${bin}"
+}
+
+# 内部补全命令（隐藏）：根据已输入片段输出候选
+cli__complete_func() {
+    local -a words=("$@")
+    local cur="" path="root" i w cand
+    (( ${#words[@]} > 0 )) && cur="${words[${#words[@]}-1]}"
+    for ((i=0; i<${#words[@]}-1; i++)); do
+        w="${words[$i]}"
+        [[ "$w" == -* ]] && continue
+        if [[ "$path" == "root" ]]; then cand="$w"; else cand="${path}.${w}"; fi
+        if [[ -v CLI_COMMANDS["$cand"] ]]; then path="$cand"
+        elif [[ -v _CLI_ALIASES["$cand"] ]]; then path="${_CLI_ALIASES["$cand"]}"
+        fi
+    done
+
+    local -a out=()
+    local k fl sc parent
+    if [[ "$cur" != -* ]]; then
+        for k in "${!CLI_COMMANDS[@]}"; do
+            [[ "$k" == "root" ]] && continue
+            [[ -v _CLI_HIDDEN_CMD["$k"] ]] && continue
+            if [[ "$k" == *.* ]]; then parent="${k%.*}"; else parent="root"; fi
+            [[ "$parent" == "$path" ]] || continue
+            [[ -n "$cur" && "${k##*.}" != "$cur"* ]] && continue
+            out+=("${k##*.}")
+        done
+    fi
+    if [[ -z "$cur" || "$cur" == -* ]]; then
+        for k in "${!CLI_FLAGS[@]}"; do
+            [[ -v _CLI_HIDDEN_FLAG["$k"] ]] && continue
+            [[ "${k%_*}" == "$path" || "${k%_*}" == "root" ]] || continue
+            fl="--${k#*_}"
+            [[ -n "$cur" && "$fl" != "$cur"* ]] || out+=("$fl")
+            sc="${CLI_FLAG_SHORT_CHARS["$k"]:-}"
+            [[ -n "$sc" ]] || continue
+            fl="-$sc"
+            [[ -n "$cur" && "$fl" != "$cur"* ]] || out+=("$fl")
+        done
+    fi
+    (( ${#out[@]} == 0 )) && return 0
+    printf '%s\n' "${out[@]}" | awk '!seen[$0]++'
 }
 
 # --- Code Generation Tool Functions ---
@@ -1581,8 +1835,19 @@ if [[ -z "\${BASH_VERSINFO}" || "\${BASH_VERSINFO[0]}" -lt 4 ]]; then
     exit 1
 fi
 
+# 解析脚本真实目录（支持 ~/bin 之类的符号链接安装）
+_cli_self="\${BASH_SOURCE[0]}"
+while [ -L "\$_cli_self" ]; do
+    _cli_link="\$(readlink "\$_cli_self")"
+    case "\$_cli_link" in
+        /*) _cli_self="\$_cli_link" ;;
+        *)  _cli_self="\$(cd -P "\$(dirname "\$_cli_self")" && pwd)/\$_cli_link" ;;
+    esac
+done
+CLI_HOME="\$(cd -P "\$(dirname "\$_cli_self")" && pwd)"
+
 # Include the bash-cli.sh framework
-source "\$(dirname "\$0")/bash-cli.sh"
+source "\${CLI_HOME}/bash-cli.sh"
 
 # 本 CLI 的版本号（--version 会打印；按需修改）
 CLI_TOOL_VERSION="0.1.0"
@@ -1597,11 +1862,11 @@ cli_register_global_flag \\
     "false"
 
 # Source command files (root command should be sourced first for default behavior)
-source "\$(dirname "\$0")/${commands_dir}/root.sh"
+source "\${CLI_HOME}/${commands_dir}/root.sh"
 
 # !!! IMPORTANT: Source your additional command files here !!!
-# Example: source "\$(dirname "\$0")/${commands_dir}/user.sh"
-# Example: source "\$(dirname "\$0")/${commands_dir}/user.add.sh" # New style for sub-commands
+# Example: source "\${CLI_HOME}/${commands_dir}/user.sh"
+# Example: source "\${CLI_HOME}/${commands_dir}/user.add.sh" # New style for sub-commands
 
 
 # Run the CLI
@@ -1610,7 +1875,7 @@ EOF
     chmod +x "$main_script_name"
     echo -e "${CLI_COLOR_GREEN}Created main CLI script: ${main_script_name}${CLI_COLOR_RESET}"
 
-    # 把框架拷贝到项目目录：生成的脚本以 source "$(dirname "$0")/bash-cli.sh" 引用，
+    # 把框架拷贝到项目目录：生成的脚本以 source "${CLI_HOME}/bash-cli.sh" 引用，
     # 因此即使 bash-cli.sh 从 PATH 调用，项目也必须是自包含的（单文件分发友好）
     local _fw_src="${BASH_SOURCE[0]}"
     local _fw_dst="./bash-cli.sh"
@@ -1772,7 +2037,7 @@ EOF
             echo -e "${CLI_COLOR_YELLOW}Auto-created parent command: ${_parent} (${_parent_file})${CLI_COLOR_RESET}"
             # 把父命令的 source 行插到主脚本（复用 add 的插入逻辑：直接追加在其后由构建顺序保证）
             if [[ -n "$main_script_path" ]] && [[ -f "$main_script_path" ]]; then
-                local _pl="source \"\$(dirname \"\$0\")/${_parent_file}\""
+                local _pl="source \"\${CLI_HOME}/${_parent_file}\""
                 # 只看真正的 source 行（模板里的 "# Example: source ..." 注释不算）
                 if ! grep -E '^source ' "$main_script_path" 2>/dev/null | grep -qF "${_parent_file}"; then
                     awk -v line="$_pl" 'BEGIN{done=0} /cli_run "\$@"/ && !done {print line; done=1} {print}' \
@@ -1833,7 +2098,7 @@ EOF
         _cmd_abs="$(_bundler_get_abs_path "$command_file" "$_cwd")"
         local _main_dir="${_main_abs%/*}"; [[ "$_main_dir" == "$_main_abs" ]] && _main_dir="."
         relative_path_from_main="$(_cli_relpath "$_main_dir" "$_cmd_abs")"
-        local source_line="source \"\$(dirname \"\$0\")/${relative_path_from_main}\""
+        local source_line="source \"\${CLI_HOME}/${relative_path_from_main}\""
 
         # Check if the source line exists, ignoring lines that are comments
         # Using awk to check for the line, and if it's not present or is commented out, insert it.

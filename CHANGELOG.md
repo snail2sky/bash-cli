@@ -1,5 +1,27 @@
 # Changelog
 
+## v1.4.0 (2026-12) — flag 类型 / 持久 flag / Hooks / 补全
+### 新增能力
+| 能力 | API | 对应 cobra |
+|---|---|---|
+| bash 补全 | `--generate-completion`（隐藏 flag）+ 隐藏命令 `__complete` | `completion bash` |
+| flag 类型 | `int` / `duration` / `count` / `slice`（逗号或重复累加） | pflag `IntVar/DurationVar/CountVar/StringSliceVar` |
+| 持久 flag | `cli_register_persistent_flag <cmd> ...`（继承给所有子孙命令） | `PersistentFlags()` |
+| 生命周期 hooks | `cli_set_hook <cmd> pre\|post <func>`（pre: root→cmd，post: cmd→root） | `PreRun/PostRun/PersistentPreRun` |
+| 帮助分组顺序 | `cli_set_group_order <组1> <组2> ...` | `CommandGroup` 顺序 |
+
+### 修复
+- **符号链接安装坏掉**：生成的脚本用 `dirname "$0"` 定位 `commands/`，`ln -s` 到 `~/bin` 后找不到命令文件
+  → 生成模板改为解析符号链接得到 `CLI_HOME`（`init` 与 `add` 生成的 source 行同步更新）
+- **打包器**未识别 `${CLI_HOME}` 写法，且 `sed -E` 规范化在部分环境报 `unterminated s command`
+  → 新增 `${CLI_HOME}` 分支；去掉有问题的 sed 规范化（内核本身能解析 `//` `../`）
+- 隐藏 flag 判定只查 `${cmd}_${flag}`，导致 root 级隐藏 flag 在子命令帮助里仍然显示
+- 空项目"暂无命令"提示被框架内置隐藏命令 `__complete` 顶掉
+- 帮助分组原先按字母序反复输出同名组头 → 改为先归桶再输出，支持显式顺序
+
+### 测试
+- 104 → **153 项断言**；新增：flag 类型 ×7、持久 flag ×2、hooks ×6、补全 ×5、符号链接 ×4、分组顺序 ×1
+
 ## v1.3.0 (2026-12) — 对标 cobra 的常用能力
 ### 新增 API
 | API | 说明 | 对应 cobra |

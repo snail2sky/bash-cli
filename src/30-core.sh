@@ -121,10 +121,117 @@ cli_mutually_exclusive() {
 
 # 帮助分组：给命令归类（root 帮助里分组展示）
 declare -A _CLI_CMD_GROUP=()
+declare -a _CLI_GROUP_ORDER=()
 cli_set_group() { _CLI_CMD_GROUP["$1"]="$2"; }
+# 显式指定帮助分组的显示顺序
+cli_set_group_order() { _CLI_GROUP_ORDER=("$@"); }
 
 # 解析别名 → 真实命令路径
 _cli_resolve_alias() {
     local p="$1"
     [[ -v _CLI_ALIASES["$p"] ]] && echo "${_CLI_ALIASES["$p"]}" || echo "$p"
 }
+
+# ── v1.4.0：持久 flag / Hooks / 补全 ─────────────────────────
+declare -A _CLI_INHERIT_FLAGS=()   # cmd → 空格分隔的 flag 名（继承给所有子孙命令）
+declare -A _CLI_HOOK_PRE=()        # cmd → 函数名（执行前）
+declare -A _CLI_HOOK_POST=()       # cmd → 函数名（执行后）
+
+# 注册“持久 flag”：在 cmd 上注册，并自动继承给其所有子孙命令
+# 用法: cli_register_persistent_flag <cmd> <name> <short> <default> <desc> <type> <required>
+cli_register_persistent_flag() {
+    local cmd="$1"; shift
+    cli_register_flag "$cmd" "$@"
+    local fname="$1"
+    _CLI_INHERIT_FLAGS["$cmd"]="${_CLI_INHERIT_FLAGS["$cmd"]:-} ${fname}"
+}
+
+# 注册 Hook：<cmd> <pre|post> <function>
+cli_set_hook() {
+    case "$2" in
+        pre)  _CLI_HOOK_PRE["$1"]="$3" ;;
+        post) _CLI_HOOK_POST["$1"]="$3" ;;
+        *) echo "cli_set_hook: 第二个参数必须是 pre 或 post" >&2; return 1 ;;
+    esac
+}
+
+# 把祖先命令的持久 flag 物化到当前命令（在解析出命令路径后调用）
+_cli_apply_inherited_flags() {
+    local cmd="$1" anc key f
+    # 收集祖先链（root → 父 → ... → cmd）
+    local -a chain=()
+    local cur="$cmd"
+    while [[ "$cur" != "root" && -n "$cur" ]]; do
+        chain=("$cur" "${chain[@]}")
+        [[ "$cur" == *.* ]] && cur="${cur%.*}" || cur="root"
+    done
+    chain=("root" "${chain[@]}")
+    for anc in "${chain[@]}"; do
+        [[ -n "${_CLI_INHERIT_FLAGS["$anc"]:-}" ]] || continue
+        for f in ${_CLI_INHERIT_FLAGS["$anc"]}; do
+            [[ -v CLI_FLAGS["${cmd}_${f}"] ]] && continue   # 已单独注册则跳过
+            [[ -v CLI_FLAGS["${anc}_${f}"] ]] || continue
+            local src="${anc}_${f}" dst="${cmd}_${f}"
+            CLI_FLAGS["$dst"]="${CLI_FLAGS["$src"]}"
+            CLI_FLAG_DESCRIPTIONS["$dst"]="${CLI_FLAG_DESCRIPTIONS["$src"]}"
+            CLI_FLAG_SHORT_CHARS["$dst"]="${CLI_FLAG_SHORT_CHARS["$src"]}"
+            CLI_FLAG_TYPES["$dst"]="${CLI_FLAG_TYPES["$src"]}"
+            CLI_FLAG_DEFAULT_VALUES["$dst"]="${CLI_FLAG_DEFAULT_VALUES["$src"]}"
+            CLI_FLAG_REQUIRED["$dst"]="${CLI_FLAG_REQUIRED["$src"]}"
+        done
+    done
+    _cli_build_flag_index
+}
+
+# 执行 Hook 链：pre 从 root 往下，post 从 cmd 往上
+_cli_run_hooks() {
+    local phase="$1" cmd="$2"
+    local -a chain=()
+    local cur="$cmd"
+    while [[ "$cur" != "root" && -n "$cur" ]]; do
+        chain=("$cur" "${chain[@]}")
+        [[ "$cur" == *.* ]] && cur="${cur%.*}" || cur="root"
+    done
+    chain=("root" "${chain[@]}")
+    if [[ "$phase" == "pre" ]]; then
+        for c in "${chain[@]}"; do
+            local fn="${_CLI_HOOK_PRE["$c"]:-}"
+            [[ -n "$fn" ]] && declare -F "$fn" >/dev/null && "$fn"
+        done
+    else
+        local -a rev=()
+        for c in "${chain[@]}"; do rev=("$c" "${rev[@]}"); done
+        for c in "${rev[@]}"; do
+            local fn="${_CLI_HOOK_POST["$c"]:-}"
+            [[ -n "$fn" ]] && declare -F "$fn" >/dev/null && "$fn"
+        done
+    fi
+}
+
+# flag 值类型校验：成功返回 0
+_cli_validate_flag_value() {
+    local type="$1" name="$2" val="$3"
+    case "$type" in
+        string|bool) return 0 ;;
+        int)
+            [[ "$val" =~ ^-?[0-9]+$ ]] && return 0
+            echo -e "${CLI_COLOR_RED}Error: flag --${name} expects an integer, got '${val}'.${CLI_COLOR_RESET}" >&2
+            return 1 ;;
+        duration)
+            [[ "$val" =~ ^([0-9]+(\.[0-9]+)?(ns|us|µs|ms|s|m|h))+$ ]] && return 0
+            echo -e "${CLI_COLOR_RED}Error: flag --${name} expects a duration (e.g. 30s, 5m, 1h30m), got '${val}'.${CLI_COLOR_RESET}" >&2
+            return 1 ;;
+        count|slice) return 0 ;;
+        *)
+            echo -e "${CLI_COLOR_RED}Error: unknown flag type '${type}' for --${name}.${CLI_COLOR_RESET}" >&2
+            return 1 ;;
+    esac
+}
+
+# ── 框架内置：补全支持（在任何项目里都可用）───────────────
+# 隐藏命令 __complete：供 bash 补全脚本调用
+cli_register_command "__complete" "cli__complete_func" "internal completion" "" ""
+cli_hide_command "__complete"
+# 隐藏全局 flag：输出 bash 补全脚本
+cli_register_global_flag "generate-completion" "" "false" "Print bash completion script and exit." "bool" "false"
+cli_hide_flag "root" "generate-completion"

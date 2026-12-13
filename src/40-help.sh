@@ -62,6 +62,7 @@ cli_display_help() {
     # Available Commands
     local sub_commands=()
     for key in "${!CLI_COMMANDS[@]}"; do
+        [[ -v _CLI_HIDDEN_CMD["$key"] ]] && continue   # 隐藏命令不进列表
         if [[ "$key" != "root" ]]; then # 'root' is not a sub-command to itself
             if [[ "$cmd_path" == "root" ]]; then
                 # Find top-level commands (e.g., "user", not "user.add")
@@ -86,18 +87,52 @@ cli_display_help() {
 
     if [[ ${#sub_commands[@]} -gt 0 ]]; then
         echo -e "${CLI_COLOR_BOLD}$(_cli_t available_commands)${CLI_COLOR_RESET}"
-        local _last_group="" _cur_group _sub_display
+        # 分组归桶：同组命令连续输出，组只出现一次
+        local -a _g_order=() _g_plain=()
+        local -A _g_bucket=()
+        local sub_cmd _g _disp
         for sub_cmd in "${sub_commands[@]}"; do
-            [[ -v _CLI_HIDDEN_CMD["$sub_cmd"] ]] && continue   # 隐藏命令
-            _cur_group="${_CLI_CMD_GROUP["$sub_cmd"]:-}"
-            if [[ "$cmd_path" == "root" && -n "$_cur_group" && "$_cur_group" != "$_last_group" ]]; then
-                printf "\n  %s:\n" "$_cur_group"
-                _last_group="$_cur_group"
+            [[ -v _CLI_HIDDEN_CMD["$sub_cmd"] ]] && continue
+            _g="${_CLI_CMD_GROUP["$sub_cmd"]:-}"
+            if [[ "$cmd_path" != "root" || -z "$_g" ]]; then
+                _g_plain+=("$sub_cmd")
+            else
+                if [[ ! -v _g_bucket["$_g"] ]]; then
+                    _g_order+=("$_g")
+                    _g_bucket["$_g"]=""
+                fi
+                _g_bucket["$_g"]+="$sub_cmd"$'\n'
             fi
-            local sub_cmd_short_desc="${CLI_COMMAND_DESCRIPTIONS["$sub_cmd"]}"
-            _sub_display="${sub_cmd#"$cmd_path".}" # Remove parent path for display
-            [[ "$cmd_path" == "root" ]] && _sub_display="$sub_cmd"
-            printf "  %-20s %s\n" "$_sub_display" "$sub_cmd_short_desc"
+        done
+        for _g in "${_g_plain[@]}"; do
+            _disp="${_g#"$cmd_path".}"
+            [[ "$cmd_path" == "root" ]] && _disp="$_g"
+            printf "  %-20s %s\n" "$_disp" "${CLI_COMMAND_DESCRIPTIONS["$_g"]}"
+        done
+        # 若声明了显式顺序，按其排序
+        if (( ${#_CLI_GROUP_ORDER[@]} > 0 )); then
+            local -a _g_sorted=() _g_rest=()
+            local _want _found
+            for _want in "${_CLI_GROUP_ORDER[@]}"; do
+                _found=0
+                for _g in "${_g_order[@]}"; do [[ "$_g" == "$_want" ]] && _found=1; done
+                (( _found )) && _g_sorted+=("$_want")
+            done
+            for _g in "${_g_order[@]}"; do
+                _found=0
+                for _want in "${_CLI_GROUP_ORDER[@]}"; do [[ "$_g" == "$_want" ]] && _found=1; done
+                (( _found )) || _g_rest+=("$_g")
+            done
+            _g_order=("${_g_sorted[@]}" "${_g_rest[@]}")
+        fi
+        local _line
+        for _g in "${_g_order[@]}"; do
+            echo ""
+            printf "  %s:\n" "$_g"
+            while IFS= read -r _line; do
+                [[ -z "$_line" ]] && continue
+                printf "  %-20s %s\n" "$_line" "${CLI_COMMAND_DESCRIPTIONS["$_line"]}"
+            done <<< "${_g_bucket["$_g"]}"
         done
         echo ""
     fi
@@ -107,6 +142,7 @@ cli_display_help() {
         local _any_orphan=false _o
         for _o in "${!CLI_COMMANDS[@]}"; do
             [[ "$_o" == "root" ]] && continue
+            [[ -v _CLI_HIDDEN_CMD["$_o"] ]] && continue   # 框架内置命令不算"有命令"
             [[ "$_o" == *.* ]] && { _any_orphan=true; break; }
         done
         if [[ "$_any_orphan" == "false" ]]; then
@@ -181,6 +217,7 @@ cli_display_help() {
     if [[ ${#all_flag_keys[@]} -gt 0 ]]; then
         for flag_key_for_display in "${all_flag_keys[@]}"; do
             local _fk_name="${flag_key_for_display#*_}"
+            [[ -v _CLI_HIDDEN_FLAG["$flag_key_for_display"] ]] && continue
             [[ -v _CLI_HIDDEN_FLAG["${cmd_path}_${_fk_name}"] ]] && continue
             local current_flag_name=""
             local current_short_char=""

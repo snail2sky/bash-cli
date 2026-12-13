@@ -66,8 +66,6 @@ _bundler_get_abs_path() {
     if [[ -z "$abs_path" || ! -f "$abs_path" ]]; then
         # Fallback to direct concatenation if resolution methods fail, then check existence
         local simple_concat_path="${base_dir}/${target_path}"
-        # Clean up potential // or /./ or /../
-        simple_concat_path=$(echo "$simple_concat_path" | sed -E 's/\/\.\/|\/[^\/]+\/\.\.\/|\/\/\//g' | sed 's/\/\.$//' | sed 's/[^/]\/\.\.$//') # Simplified canonicalization
         if [[ -f "$simple_concat_path" ]]; then
             abs_path="$simple_concat_path"
         else
@@ -178,7 +176,15 @@ _bundler_extract_and_queue_content() {
     for sourced_file in "${temp_sourced_files[@]}"; do
         local resolved_source_path=""
         # Handle $(dirname "$0") in source paths. This is a common pattern.
-        if [[ "$sourced_file" == *"\$(dirname \"\$0\")"* ]]; then
+        # shellcheck disable=SC2016  # ${CLI_HOME} 在此为字面量模式，不展开
+        if [[ "$sourced_file" == *'${CLI_HOME}'* ]]; then
+            # 新模板：source "${CLI_HOME}/xxx" —— CLI_HOME 即当前文件所在目录
+              # shellcheck disable=SC2016
+              local _sf _home_pat='${CLI_HOME}'
+            _sf="$(printf '%s' "$sourced_file" | tr -d "\"'")"
+            _sf="${_sf//"$_home_pat"/$source_resolution_dir}"
+            resolved_source_path=$(_bundler_get_abs_path "$_sf" "$source_resolution_dir")
+        elif [[ "$sourced_file" == *"\$(dirname \"\$0\")"* ]]; then
             # Replace $(dirname "$0") with the absolute path of the *current file being processed*
             local temp_path_with_base="${sourced_file//\$(dirname \"\$0\")/$source_resolution_dir}"
             temp_path_with_base=$(echo "$temp_path_with_base" | sed 's/\/\//\//g') # Clean up potential double slashes

@@ -66,8 +66,19 @@ if [[ -z "\${BASH_VERSINFO}" || "\${BASH_VERSINFO[0]}" -lt 4 ]]; then
     exit 1
 fi
 
+# 解析脚本真实目录（支持 ~/bin 之类的符号链接安装）
+_cli_self="\${BASH_SOURCE[0]}"
+while [ -L "\$_cli_self" ]; do
+    _cli_link="\$(readlink "\$_cli_self")"
+    case "\$_cli_link" in
+        /*) _cli_self="\$_cli_link" ;;
+        *)  _cli_self="\$(cd -P "\$(dirname "\$_cli_self")" && pwd)/\$_cli_link" ;;
+    esac
+done
+CLI_HOME="\$(cd -P "\$(dirname "\$_cli_self")" && pwd)"
+
 # Include the bash-cli.sh framework
-source "\$(dirname "\$0")/bash-cli.sh"
+source "\${CLI_HOME}/bash-cli.sh"
 
 # 本 CLI 的版本号（--version 会打印；按需修改）
 CLI_TOOL_VERSION="0.1.0"
@@ -82,11 +93,11 @@ cli_register_global_flag \\
     "false"
 
 # Source command files (root command should be sourced first for default behavior)
-source "\$(dirname "\$0")/${commands_dir}/root.sh"
+source "\${CLI_HOME}/${commands_dir}/root.sh"
 
 # !!! IMPORTANT: Source your additional command files here !!!
-# Example: source "\$(dirname "\$0")/${commands_dir}/user.sh"
-# Example: source "\$(dirname "\$0")/${commands_dir}/user.add.sh" # New style for sub-commands
+# Example: source "\${CLI_HOME}/${commands_dir}/user.sh"
+# Example: source "\${CLI_HOME}/${commands_dir}/user.add.sh" # New style for sub-commands
 
 
 # Run the CLI
@@ -95,7 +106,7 @@ EOF
     chmod +x "$main_script_name"
     echo -e "${CLI_COLOR_GREEN}Created main CLI script: ${main_script_name}${CLI_COLOR_RESET}"
 
-    # 把框架拷贝到项目目录：生成的脚本以 source "$(dirname "$0")/bash-cli.sh" 引用，
+    # 把框架拷贝到项目目录：生成的脚本以 source "${CLI_HOME}/bash-cli.sh" 引用，
     # 因此即使 bash-cli.sh 从 PATH 调用，项目也必须是自包含的（单文件分发友好）
     local _fw_src="${BASH_SOURCE[0]}"
     local _fw_dst="./bash-cli.sh"
@@ -257,7 +268,7 @@ EOF
             echo -e "${CLI_COLOR_YELLOW}Auto-created parent command: ${_parent} (${_parent_file})${CLI_COLOR_RESET}"
             # 把父命令的 source 行插到主脚本（复用 add 的插入逻辑：直接追加在其后由构建顺序保证）
             if [[ -n "$main_script_path" ]] && [[ -f "$main_script_path" ]]; then
-                local _pl="source \"\$(dirname \"\$0\")/${_parent_file}\""
+                local _pl="source \"\${CLI_HOME}/${_parent_file}\""
                 # 只看真正的 source 行（模板里的 "# Example: source ..." 注释不算）
                 if ! grep -E '^source ' "$main_script_path" 2>/dev/null | grep -qF "${_parent_file}"; then
                     awk -v line="$_pl" 'BEGIN{done=0} /cli_run "\$@"/ && !done {print line; done=1} {print}' \
@@ -318,7 +329,7 @@ EOF
         _cmd_abs="$(_bundler_get_abs_path "$command_file" "$_cwd")"
         local _main_dir="${_main_abs%/*}"; [[ "$_main_dir" == "$_main_abs" ]] && _main_dir="."
         relative_path_from_main="$(_cli_relpath "$_main_dir" "$_cmd_abs")"
-        local source_line="source \"\$(dirname \"\$0\")/${relative_path_from_main}\""
+        local source_line="source \"\${CLI_HOME}/${relative_path_from_main}\""
 
         # Check if the source line exists, ignoring lines that are comments
         # Using awk to check for the line, and if it's not present or is commented out, insert it.
