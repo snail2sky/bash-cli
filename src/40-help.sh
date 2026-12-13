@@ -86,14 +86,18 @@ cli_display_help() {
 
     if [[ ${#sub_commands[@]} -gt 0 ]]; then
         echo -e "${CLI_COLOR_BOLD}$(_cli_t available_commands)${CLI_COLOR_RESET}"
+        local _last_group="" _cur_group _sub_display
         for sub_cmd in "${sub_commands[@]}"; do
-            local sub_cmd_short_desc="${CLI_COMMAND_DESCRIPTIONS["$sub_cmd"]}"
-            local display_name="${sub_cmd#"$cmd_path".}" # Remove parent path for display
-            # If the command is a top-level command for root, ensure it's not prefixed with a dot
-            if [[ "$cmd_path" == "root" ]]; then
-                display_name="$sub_cmd"
+            [[ -v _CLI_HIDDEN_CMD["$sub_cmd"] ]] && continue   # 隐藏命令
+            _cur_group="${_CLI_CMD_GROUP["$sub_cmd"]:-}"
+            if [[ "$cmd_path" == "root" && -n "$_cur_group" && "$_cur_group" != "$_last_group" ]]; then
+                printf "\n  %s:\n" "$_cur_group"
+                _last_group="$_cur_group"
             fi
-            printf "  %-20s %s\n" "$display_name" "$sub_cmd_short_desc"
+            local sub_cmd_short_desc="${CLI_COMMAND_DESCRIPTIONS["$sub_cmd"]}"
+            _sub_display="${sub_cmd#"$cmd_path".}" # Remove parent path for display
+            [[ "$cmd_path" == "root" ]] && _sub_display="$sub_cmd"
+            printf "  %-20s %s\n" "$_sub_display" "$sub_cmd_short_desc"
         done
         echo ""
     fi
@@ -119,6 +123,7 @@ cli_display_help() {
             [[ "$_orphan" == "root" || "$_orphan" != *.* ]] && continue
             _orphan_parent="${_orphan%.*}"
             [[ -v CLI_COMMANDS["$_orphan_parent"] ]] && continue
+            [[ -v _CLI_HIDDEN_CMD["$_orphan"] ]] && continue
             _orphan_list+=("$_orphan")
         done
         if (( ${#_orphan_list[@]} > 0 )); then
@@ -175,6 +180,8 @@ cli_display_help() {
 
     if [[ ${#all_flag_keys[@]} -gt 0 ]]; then
         for flag_key_for_display in "${all_flag_keys[@]}"; do
+            local _fk_name="${flag_key_for_display#*_}"
+            [[ -v _CLI_HIDDEN_FLAG["${cmd_path}_${_fk_name}"] ]] && continue
             local current_flag_name=""
             local current_short_char=""
             local current_default_value=""

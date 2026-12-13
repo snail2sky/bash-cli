@@ -1,5 +1,21 @@
 # Changelog
 
+## v1.3.0 (2026-12) — 对标 cobra 的常用能力
+### 新增 API
+| API | 说明 | 对应 cobra |
+|---|---|---|
+| `cli_register_alias <alias> <cmd>` | 命令别名（`cli d` == `cli deploy`），别名不出现在帮助中 | `Command.Aliases` |
+| `cli_hide_command <cmd>` | 隐藏命令（可执行但不在帮助列出） | `Command.Hidden` |
+| `cli_hide_flag <cmd> <flag>` | 隐藏 flag | `Flag.Hidden` |
+| `cli_bind_env <cmd> <flag> <VAR>` | flag 环境变量绑定，优先级 **命令行 > 环境变量 > 默认值** | pflag/viper `BindEnv` |
+| `cli_expect_args <cmd> <min> <max\|->` | 位置参数数量校验，失败 rc=2 | `Args: cobra.ExactArgs/RangeArgs` |
+| `cli_mutually_exclusive <cmd> <组> <f1> <f2>` | 互斥 flag 组，冲突 rc=2 | `MarkFlagsMutuallyExclusive` |
+| `cli_set_group <cmd> <组名>` | root 帮助按组展示命令 | `Command.Group` |
+| `cli_deprecate <cmd> <msg>` | 命令弃用告警（v1.1.0 已有） | `Command.Deprecated` |
+
+### 内部
+- 新增 `_CLI_EXPLICIT` 记录命令行显式设置的 flag，保证环境变量不会覆盖用户输入。
+
 ## v1.2.7 (2026-12)
 ### 修复
 - **无 `.sh` 后缀的主脚本（如 `bash-cli.sh init mycli`）下 `add <cmd>` 探测失败**

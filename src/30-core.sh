@@ -80,3 +80,51 @@ cli_get_global_flag() {
 # Displays the help message for a given command.
 # Args: [command_path]
 # 按终端宽度折行输出（缩进两格）；COLUMNS 未知时默认 100
+
+# ──────────────────────────────────────────────────────────────
+# 扩展 API（对标 cobra 的常用能力）
+# ──────────────────────────────────────────────────────────────
+declare -A _CLI_EXPLICIT=()    # 命令行显式设置的 flag（用于 env 绑定优先级）
+declare -A _CLI_ALIASES=()       # 别名 → 真实命令路径
+declare -A _CLI_HIDDEN_CMD=()    # 命令路径 → 1（不出现在帮助列表）
+declare -A _CLI_HIDDEN_FLAG=()   # cmd_flag → 1（不出现在帮助）
+declare -A _CLI_ENV_BIND=()      # cmd_flag → 环境变量名
+declare -A _CLI_ARG_SPEC=()      # 命令 → "min:max"（max 为 - 表示不限）
+declare -A _CLI_FLAG_GROUP=()    # 命令 → "组名:flag1,flag2"
+
+# 命令别名：cli <别名> 等价于 cli <真实路径>
+# 用法: cli_register_alias <alias> <target-command-path>
+cli_register_alias() {
+    _CLI_ALIASES["$1"]="$2"
+}
+
+# 隐藏命令（不出现在帮助中，但仍可执行）
+cli_hide_command() { _CLI_HIDDEN_CMD["$1"]=1; }
+
+# 隐藏某个命令的 flag（帮助里不显示）
+cli_hide_flag() { _CLI_HIDDEN_FLAG["$1_$2"]=1; }
+
+# flag 环境变量绑定：flag 未显式给出时读取环境变量
+# 用法: cli_bind_env <cmd_path> <flag_name> <ENV_VAR>
+cli_bind_env() { _CLI_ENV_BIND["$1_$2"]="$3"; }
+
+# 位置参数数量校验
+# 用法: cli_expect_args <cmd_path> <min> <max|->   （- 表示不限）
+cli_expect_args() { _CLI_ARG_SPEC["$1"]="$2:$3"; }
+
+# 互斥 flag 组：同一组内最多出现一个
+# 用法: cli_mutually_exclusive <cmd_path> <group> <flag1> <flag2> [...]
+cli_mutually_exclusive() {
+    local cmd="$1" group="$2"; shift 2
+    _CLI_FLAG_GROUP["${cmd}_${group}"]="$*"
+}
+
+# 帮助分组：给命令归类（root 帮助里分组展示）
+declare -A _CLI_CMD_GROUP=()
+cli_set_group() { _CLI_CMD_GROUP["$1"]="$2"; }
+
+# 解析别名 → 真实命令路径
+_cli_resolve_alias() {
+    local p="$1"
+    [[ -v _CLI_ALIASES["$p"] ]] && echo "${_CLI_ALIASES["$p"]}" || echo "$p"
+}

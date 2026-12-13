@@ -431,6 +431,102 @@ run OUT bash -c "cd '$P9' && ./bash-cli.sh init sub/mycli.sh"
 assert_rc 2 "$RUN_RC" "子目录 init 返回 rc2"
 assert_contains "$(echo "$OUT" | strip_ansi)" "只支持在当前目录" "给出明确指引"
 
+
+# ============ 26. cobra 对标能力（别名/隐藏/绑定/校验/互斥/分组）============
+begin "别名"
+P10=$(fixture t10)
+cat > "$P10/commands/greet.sh" <<'CEOF'
+#!/usr/bin/env bash
+cli_greet_func() { echo "name=[$(cli_get_flag name)]"; }
+cli_register_command "greet" "cli_greet_func" "打招呼" "" "app.sh greet"
+cli_register_flag "greet" "name" "n" "" "名字" "string" "true"
+cli_register_alias "hi" "greet"
+CEOF
+run OUT bash -c "cd '$P10' && ./app.sh hi --name bob"
+assert_rc 0 "$RUN_RC" "别名 hi → greet rc0"
+assert_contains "$OUT" "name=[bob]" "别名转发参数"
+run OUT bash -c "cd '$P10' && ./app.sh --help"
+assert_not_contains "$(echo "$OUT" | strip_ansi)" "  hi  " "别名不出现在命令列表"
+
+begin "隐藏命令/flag"
+P11=$(fixture t11)
+cat > "$P11/commands/greet.sh" <<'CEOF'
+#!/usr/bin/env bash
+cli_greet_func() { echo "ok"; }
+cli_register_command "greet" "cli_greet_func" "打招呼" "" "app.sh greet"
+cli_register_flag "greet" "secret" "" "x" "隐藏flag" "string" "false"
+cli_hide_flag "greet" "secret"
+cli_register_command "hidden" "cli_greet_func" "隐藏命令" "" "app.sh hidden"
+cli_hide_command "hidden"
+CEOF
+run OUT bash -c "cd '$P11' && ./app.sh --help"
+assert_not_contains "$(echo "$OUT" | strip_ansi)" "hidden" "隐藏命令不显示"
+run OUT bash -c "cd '$P11' && ./app.sh greet --help"
+assert_not_contains "$(echo "$OUT" | strip_ansi)" "secret" "隐藏 flag 不显示"
+run OUT bash -c "cd '$P11' && ./app.sh hidden"
+assert_contains "$OUT" "ok" "隐藏命令仍可执行"
+
+begin "环境变量绑定"
+P12=$(fixture t12)
+cat > "$P12/commands/greet.sh" <<'CEOF'
+#!/usr/bin/env bash
+cli_greet_func() { echo "env=[$(cli_get_flag env)]"; }
+cli_register_command "greet" "cli_greet_func" "打招呼" "" "app.sh greet"
+cli_register_flag "greet" "env" "e" "dev" "环境" "string" "false"
+cli_bind_env "greet" "env" "MYTEST_ENV"
+CEOF
+run OUT bash -c "cd '$P12' && ./app.sh greet"
+assert_contains "$OUT" "env=[dev]" "无环境变量用默认值"
+run OUT bash -c "cd '$P12' && MYTEST_ENV=prod ./app.sh greet"
+assert_contains "$OUT" "env=[prod]" "环境变量生效"
+run OUT bash -c "cd '$P12' && MYTEST_ENV=prod ./app.sh greet -e cli"
+assert_contains "$OUT" "env=[cli]" "命令行优先于环境变量"
+
+begin "位置参数校验"
+P13=$(fixture t13)
+cat > "$P13/commands/greet.sh" <<'CEOF'
+#!/usr/bin/env bash
+cli_greet_func() { echo "args=[$*]"; }
+cli_register_command "greet" "cli_greet_func" "打招呼" "" "app.sh greet"
+cli_expect_args "greet" 1 2
+CEOF
+run OUT bash -c "cd '$P13' && ./app.sh greet"
+assert_rc 2 "$RUN_RC" "参数过少 rc2"
+run OUT bash -c "cd '$P13' && ./app.sh greet a b c"
+assert_rc 2 "$RUN_RC" "参数过多 rc2"
+run OUT bash -c "cd '$P13' && ./app.sh greet a b"
+assert_rc 0 "$RUN_RC" "范围内 rc0"
+
+begin "互斥 flag"
+P14=$(fixture t14)
+cat > "$P14/commands/greet.sh" <<'CEOF'
+#!/usr/bin/env bash
+cli_greet_func() { echo "ok"; }
+cli_register_command "greet" "cli_greet_func" "打招呼" "" "app.sh greet"
+cli_register_flag "greet" "json" "" "false" "json" "bool" "false"
+cli_register_flag "greet" "yaml" "" "false" "yaml" "bool" "false"
+cli_mutually_exclusive "greet" "out" json yaml
+CEOF
+run OUT bash -c "cd '$P14' && ./app.sh greet --json --yaml"
+assert_rc 2 "$RUN_RC" "互斥冲突 rc2"
+run OUT bash -c "cd '$P14' && ./app.sh greet --json"
+assert_rc 0 "$RUN_RC" "单个使用 rc0"
+
+begin "帮助分组"
+P15=$(fixture t15)
+cat > "$P15/commands/greet.sh" <<'CEOF'
+#!/usr/bin/env bash
+cli_greet_func() { echo ok; }
+cli_register_command "greet" "cli_greet_func" "打招呼" "" "app.sh greet"
+cli_register_command "deploy" "cli_greet_func" "部署" "" "app.sh deploy"
+cli_set_group "greet" "日常"
+cli_set_group "deploy" "运维"
+CEOF
+run OUT bash -c "cd '$P15' && ./app.sh --help"
+H="$(echo "$OUT" | strip_ansi)"
+assert_contains "$H" "日常" "帮助显示分组标题 日常"
+assert_contains "$H" "运维" "帮助显示分组标题 运维"
+
 # ============ 汇总 ============
 TOTAL=$((PASS + FAIL))
 echo

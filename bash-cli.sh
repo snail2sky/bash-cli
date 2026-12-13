@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # bash-cli.sh — 版本由 build.sh 从仓库根 VERSION 文件注入（勿手改下一行）
-CLI_BASH_CLI_VERSION="1.2.7"
+CLI_BASH_CLI_VERSION="1.3.0"
 # A robust, modular, and easy-to-use Bash Command Line Interface (CLI) framework (Bash 4.x+ required).
 
 if [[ -z "${BASH_VERSINFO[0]:-}" || "${BASH_VERSINFO[0]}" -lt 4 ]]; then
@@ -409,6 +409,54 @@ cli_get_global_flag() {
 # Displays the help message for a given command.
 # Args: [command_path]
 # 按终端宽度折行输出（缩进两格）；COLUMNS 未知时默认 100
+
+# ──────────────────────────────────────────────────────────────
+# 扩展 API（对标 cobra 的常用能力）
+# ──────────────────────────────────────────────────────────────
+declare -A _CLI_EXPLICIT=()    # 命令行显式设置的 flag（用于 env 绑定优先级）
+declare -A _CLI_ALIASES=()       # 别名 → 真实命令路径
+declare -A _CLI_HIDDEN_CMD=()    # 命令路径 → 1（不出现在帮助列表）
+declare -A _CLI_HIDDEN_FLAG=()   # cmd_flag → 1（不出现在帮助）
+declare -A _CLI_ENV_BIND=()      # cmd_flag → 环境变量名
+declare -A _CLI_ARG_SPEC=()      # 命令 → "min:max"（max 为 - 表示不限）
+declare -A _CLI_FLAG_GROUP=()    # 命令 → "组名:flag1,flag2"
+
+# 命令别名：cli <别名> 等价于 cli <真实路径>
+# 用法: cli_register_alias <alias> <target-command-path>
+cli_register_alias() {
+    _CLI_ALIASES["$1"]="$2"
+}
+
+# 隐藏命令（不出现在帮助中，但仍可执行）
+cli_hide_command() { _CLI_HIDDEN_CMD["$1"]=1; }
+
+# 隐藏某个命令的 flag（帮助里不显示）
+cli_hide_flag() { _CLI_HIDDEN_FLAG["$1_$2"]=1; }
+
+# flag 环境变量绑定：flag 未显式给出时读取环境变量
+# 用法: cli_bind_env <cmd_path> <flag_name> <ENV_VAR>
+cli_bind_env() { _CLI_ENV_BIND["$1_$2"]="$3"; }
+
+# 位置参数数量校验
+# 用法: cli_expect_args <cmd_path> <min> <max|->   （- 表示不限）
+cli_expect_args() { _CLI_ARG_SPEC["$1"]="$2:$3"; }
+
+# 互斥 flag 组：同一组内最多出现一个
+# 用法: cli_mutually_exclusive <cmd_path> <group> <flag1> <flag2> [...]
+cli_mutually_exclusive() {
+    local cmd="$1" group="$2"; shift 2
+    _CLI_FLAG_GROUP["${cmd}_${group}"]="$*"
+}
+
+# 帮助分组：给命令归类（root 帮助里分组展示）
+declare -A _CLI_CMD_GROUP=()
+cli_set_group() { _CLI_CMD_GROUP["$1"]="$2"; }
+
+# 解析别名 → 真实命令路径
+_cli_resolve_alias() {
+    local p="$1"
+    [[ -v _CLI_ALIASES["$p"] ]] && echo "${_CLI_ALIASES["$p"]}" || echo "$p"
+}
 _cli_wrap() {
     local text="$1"
     local indent="  "
@@ -497,14 +545,18 @@ cli_display_help() {
 
     if [[ ${#sub_commands[@]} -gt 0 ]]; then
         echo -e "${CLI_COLOR_BOLD}$(_cli_t available_commands)${CLI_COLOR_RESET}"
+        local _last_group="" _cur_group _sub_display
         for sub_cmd in "${sub_commands[@]}"; do
-            local sub_cmd_short_desc="${CLI_COMMAND_DESCRIPTIONS["$sub_cmd"]}"
-            local display_name="${sub_cmd#"$cmd_path".}" # Remove parent path for display
-            # If the command is a top-level command for root, ensure it's not prefixed with a dot
-            if [[ "$cmd_path" == "root" ]]; then
-                display_name="$sub_cmd"
+            [[ -v _CLI_HIDDEN_CMD["$sub_cmd"] ]] && continue   # 隐藏命令
+            _cur_group="${_CLI_CMD_GROUP["$sub_cmd"]:-}"
+            if [[ "$cmd_path" == "root" && -n "$_cur_group" && "$_cur_group" != "$_last_group" ]]; then
+                printf "\n  %s:\n" "$_cur_group"
+                _last_group="$_cur_group"
             fi
-            printf "  %-20s %s\n" "$display_name" "$sub_cmd_short_desc"
+            local sub_cmd_short_desc="${CLI_COMMAND_DESCRIPTIONS["$sub_cmd"]}"
+            _sub_display="${sub_cmd#"$cmd_path".}" # Remove parent path for display
+            [[ "$cmd_path" == "root" ]] && _sub_display="$sub_cmd"
+            printf "  %-20s %s\n" "$_sub_display" "$sub_cmd_short_desc"
         done
         echo ""
     fi
@@ -530,6 +582,7 @@ cli_display_help() {
             [[ "$_orphan" == "root" || "$_orphan" != *.* ]] && continue
             _orphan_parent="${_orphan%.*}"
             [[ -v CLI_COMMANDS["$_orphan_parent"] ]] && continue
+            [[ -v _CLI_HIDDEN_CMD["$_orphan"] ]] && continue
             _orphan_list+=("$_orphan")
         done
         if (( ${#_orphan_list[@]} > 0 )); then
@@ -586,6 +639,8 @@ cli_display_help() {
 
     if [[ ${#all_flag_keys[@]} -gt 0 ]]; then
         for flag_key_for_display in "${all_flag_keys[@]}"; do
+            local _fk_name="${flag_key_for_display#*_}"
+            [[ -v _CLI_HIDDEN_FLAG["${cmd_path}_${_fk_name}"] ]] && continue
             local current_flag_name=""
             local current_short_char=""
             local current_default_value=""
@@ -788,7 +843,8 @@ _cli_parse_args() {
 
             # Check if this potential command path actually exists as a registered command
             # And ensure it looks like a valid command segment (not a random string)
-            if [[ "$arg" =~ ^[a-zA-Z0-9_-]+(\.[a-zA-Z0-9_-]+)*$ ]] && [[ -v CLI_COMMANDS["$potential_next_cmd_path"] ]]; then
+            if [[ "$arg" =~ ^[a-zA-Z0-9_-]+(\.[a-zA-Z0-9_-]+)*$ ]] && \
+               { [[ -v CLI_COMMANDS["$potential_next_cmd_path"] ]] || [[ -v _CLI_ALIASES["$potential_next_cmd_path"] ]]; }; then
                 cmd_path_candidate="$potential_next_cmd_path"
                 cmd_seg_indices+=("$i")
             else
@@ -834,6 +890,9 @@ _cli_parse_args() {
     elif [[ -v CLI_COMMANDS["$cmd_path_candidate"] ]]; then
         # A valid command was explicitly provided.
         CLI_CURRENT_COMMAND="$cmd_path_candidate"
+    elif [[ -v _CLI_ALIASES["$cmd_path_candidate"] ]]; then
+        # 别名 → 真实命令
+        CLI_CURRENT_COMMAND="${_CLI_ALIASES["$cmd_path_candidate"]}"
     else
         # Command candidate found but doesn't exist. This should ideally not happen
         # if the first pass logic is robust, but as a safeguard.
@@ -929,14 +988,17 @@ _cli_parse_args() {
                     echo -e "${CLI_COLOR_RED}Error: Invalid value for boolean flag --${flag_name}. Expected 'true' or 'false'.${CLI_COLOR_RESET}" >&2
                     exit "$CLI_EX_USAGE"
                 fi
-                CLI_PARSED_FLAGS["${CLI_CURRENT_COMMAND}_${flag_name}"]="${flag_value:-true}" # Default to true if no value provided
+                CLI_PARSED_FLAGS["${CLI_CURRENT_COMMAND}_${flag_name}"]="${flag_value:-true}"
+_CLI_EXPLICIT["${CLI_CURRENT_COMMAND}_${flag_name}"]=1 # Default to true if no value provided
             else # string type
                 if [[ -n "$flag_value" ]]; then
                     CLI_PARSED_FLAGS["${CLI_CURRENT_COMMAND}_${flag_name}"]="$flag_value"
+_CLI_EXPLICIT["${CLI_CURRENT_COMMAND}_${flag_name}"]=1
                 else
                     # Check next argument for value, ensuring it's not another flag
                     if (( i + 1 < ${#cmd_args[@]} )) && [[ "${cmd_args[$((i+1))]}" != --* && "${cmd_args[$((i+1))]}" != -* ]]; then
                         CLI_PARSED_FLAGS["${CLI_CURRENT_COMMAND}_${flag_name}"]="${cmd_args[$((i+1))]}"
+_CLI_EXPLICIT["${CLI_CURRENT_COMMAND}_${flag_name}"]=1
                         i=$((i + 1)) # Consume the next argument
                     else
                         echo -e "${CLI_COLOR_RED}Error: Flag '--${flag_name}' requires a value.${CLI_COLOR_RESET}" >&2
@@ -962,6 +1024,7 @@ _cli_parse_args() {
                 done
                 if [[ -n "$_sfound" ]]; then
                     CLI_PARSED_FLAGS["${CLI_CURRENT_COMMAND}_${_sfound}"]="$_sv"
+_CLI_EXPLICIT["${CLI_CURRENT_COMMAND}_${_sfound}"]=1
                     parsed=true
                     arg="" # 消费掉，跳过常规短flag处理
                 fi
@@ -1000,6 +1063,7 @@ _cli_parse_args() {
 
                 if [[ "$found_flag_type" == "bool" ]]; then
                     CLI_PARSED_FLAGS["${CLI_CURRENT_COMMAND}_${found_flag_name}"]="true"
+_CLI_EXPLICIT["${CLI_CURRENT_COMMAND}_${found_flag_name}"]=1
                 else # string type
                     # If it's a string flag, it must be the last short char in a group
                     if (( j + 1 < ${#short_chars} )); then
@@ -1009,6 +1073,7 @@ _cli_parse_args() {
                     # Check next argument for value, ensuring it's not another flag
                     if (( i + 1 < ${#cmd_args[@]} )) && [[ "${cmd_args[$((i+1))]}" != --* && "${cmd_args[$((i+1))]}" != -* ]]; then
                         CLI_PARSED_FLAGS["${CLI_CURRENT_COMMAND}_${found_flag_name}"]="${cmd_args[$((i+1))]}"
+_CLI_EXPLICIT["${CLI_CURRENT_COMMAND}_${found_flag_name}"]=1
                         i=$((i + 1)) # Consume next argument
                     else
                         echo -e "${CLI_COLOR_RED}Error: Flag '-${char}' requires a value.${CLI_COLOR_RESET}" >&2
@@ -1029,6 +1094,17 @@ _cli_parse_args() {
 # Internal function to apply default flag values and validate required flags.
 _cli_apply_defaults_and_validate() {
     local cmd_path="$CLI_CURRENT_COMMAND"
+
+    # 环境变量绑定：命令行 > 环境变量 > 默认值（显式设置的 flag 不被覆盖）
+    local _eb_key _eb_flag _eb_var _eb_val
+    for _eb_key in "${!_CLI_ENV_BIND[@]}"; do
+        [[ "$_eb_key" == "${cmd_path}_"* ]] || continue
+        _eb_flag="${_eb_key#"${cmd_path}"_}"
+        [[ -v _CLI_EXPLICIT["${cmd_path}_${_eb_flag}"] ]] && continue
+        _eb_var="${_CLI_ENV_BIND["$_eb_key"]}"
+        _eb_val="${!_eb_var:-}"
+        [[ -n "$_eb_val" ]] && CLI_PARSED_FLAGS["${cmd_path}_${_eb_flag}"]="$_eb_val"
+    done
 
     # Collect all relevant flag keys (for current command and global)
     local relevant_flag_keys=()
@@ -1078,6 +1154,45 @@ _cli_apply_defaults_and_validate() {
 
 # Main entry point for the CLI framework.
 # Args: all arguments passed to the main script (e.g., "$@")
+# 互斥组校验：同组内最多一个 flag 被显式设置
+_cli_validate_flag_groups() {
+    local cmd="$1" key f found=0
+    for key in "${!_CLI_FLAG_GROUP[@]}"; do
+        [[ "$key" == "${cmd}_"* ]] || continue
+        found=0
+        for f in ${_CLI_FLAG_GROUP["$key"]}; do
+            local rk="${cmd}_${f}"
+            # 仅当与默认值不同才算"显式设置"
+            local cur="${CLI_PARSED_FLAGS[$rk]:-}"
+            local def="${CLI_FLAG_DEFAULT_VALUES[$rk]:-}"
+            [[ -n "$cur" && "$cur" != "$def" ]] && found=$((found+1))
+        done
+        if (( found > 1 )); then
+            echo -e "${CLI_COLOR_RED}Error: flags [${_CLI_FLAG_GROUP["$key"]}] are mutually exclusive.${CLI_COLOR_RESET}" >&2
+            return 1
+        fi
+    done
+    return 0
+}
+
+# 位置参数数量校验
+_cli_validate_args() {
+    local cmd="$1"
+    local spec="${_CLI_ARG_SPEC[$cmd]:-}"
+    [[ -z "$spec" ]] && return 0
+    local min="${spec%%:*}" max="${spec#*:}"
+    local n=${#CLI_POSITIONAL_ARGS[@]}
+    if (( n < min )); then
+        echo -e "${CLI_COLOR_RED}Error: '${cmd}' requires at least ${min} argument(s), got ${n}.${CLI_COLOR_RESET}" >&2
+        return 1
+    fi
+    if [[ "$max" != "-" ]] && (( n > max )); then
+        echo -e "${CLI_COLOR_RED}Error: '${cmd}' accepts at most ${max} argument(s), got ${n}.${CLI_COLOR_RESET}" >&2
+        return 1
+    fi
+    return 0
+}
+
 cli_run() {
     cli_reset
     _cli_parse_args "$@"
@@ -1094,6 +1209,16 @@ cli_run() {
     fi
     # 弃用提示
     _cli_check_deprecation "$CLI_CURRENT_COMMAND"
+
+    # 互斥组与位置参数校验（失败即用法错误 rc2）
+    if ! _cli_validate_flag_groups "$CLI_CURRENT_COMMAND"; then
+        cli_display_help "$CLI_CURRENT_COMMAND"
+        exit "$CLI_EX_USAGE"
+    fi
+    if ! _cli_validate_args "$CLI_CURRENT_COMMAND"; then
+        cli_display_help "$CLI_CURRENT_COMMAND"
+        exit "$CLI_EX_USAGE"
+    fi
     _cli_apply_defaults_and_validate
 
     local func_to_execute="${CLI_COMMANDS["$CLI_CURRENT_COMMAND"]}"

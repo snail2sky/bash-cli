@@ -372,3 +372,43 @@ NO_COLOR=1 mycli --help    # 无颜色
 - Bash **4.0+**（Linux 默认可用；Termux `pkg install bash`；macOS 需 `brew install bash`）
 - CI 覆盖 **ubuntu / macOS / alpine(busybox)**；busybox 下缺失的 `realpath` 有纯 bash 兜底
 - 许可：**MIT**
+
+## 📊 与 cobra 的能力对照
+
+| 能力 | cobra | bash-cli |
+|---|---|---|
+| 命令树 / 多级子命令 | ✅ | ✅ |
+| 自动帮助 | ✅ | ✅ |
+| 长短 flag / `=` 形式 / 短 flag 组合 | ✅ | ✅ |
+| 必填 flag | ✅ | ✅ |
+| `--` 分隔符 / 位置参数 | ✅ | ✅ |
+| 未知命令建议（Did you mean） | ✅ | ✅ |
+| 版本号（`--version`） | ✅ | ✅ |
+| **命令别名** | ✅ | ✅ `cli_register_alias` |
+| **隐藏命令/flag** | ✅ | ✅ `cli_hide_command` / `cli_hide_flag` |
+| **flag 环境变量绑定** | ✅(viper) | ✅ `cli_bind_env` |
+| **位置参数数量校验** | ✅ | ✅ `cli_expect_args` |
+| **互斥 flag 组** | ✅ | ✅ `cli_mutually_exclusive` |
+| **帮助分组** | ✅ | ✅ `cli_set_group` |
+| 命令弃用标记 | ✅ | ✅ `cli_deprecate` |
+| 全局/持久 flag 继承到子命令 | ✅ | ⚠️ 仅 root 级全局（子命令级持久 flag 待做） |
+| 更多 flag 类型（int/duration/stringSlice/count） | ✅ | ⚠️ 目前 string/bool（待扩展） |
+| **Shell 补全（bash/zsh/fish）** | ✅ | ❌ 未实现（下一优先级） |
+| Hook（PreRun/PostRun 等） | ✅ | ❌ 未实现 |
+| 文档生成（man/markdown） | ✅ | ❌ 未实现 |
+| 配置中心（viper） | ✅ | ❌ 未实现 |
+
+> 结论：**命令定义、参数解析、帮助、校验这一层已与 cobra 对齐**；  
+> 差的是"生态能力"（补全、hooks、文档生成、配置中心），这些在 bash 里价值/成本比明显更低。
+
+### 新增 API 用法速查
+```bash
+cli_register_alias "d" "deploy"                 # 别名
+cli_hide_command "internal-task"                # 隐藏命令
+cli_hide_flag "deploy" "debug-trace"            # 隐藏 flag
+cli_bind_env "deploy" "env" "DEPLOY_ENV"        # 命令行 > 环境变量 > 默认值
+cli_expect_args "deploy" 1 3                    # 1~3 个位置参数
+cli_mutually_exclusive "deploy" "out" json yaml # json/yaml 互斥
+cli_set_group "deploy" "运维"                    # 帮助分组
+cli_deprecate "oldcmd" "请改用 deploy"           # 弃用告警
+```
