@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # bash-cli.sh — 版本由 build.sh 从仓库根 VERSION 文件注入（勿手改下一行）
-CLI_BASH_CLI_VERSION="1.4.0"
+CLI_BASH_CLI_VERSION="1.4.1"
 # A robust, modular, and easy-to-use Bash Command Line Interface (CLI) framework (Bash 4.x+ required).
 
 if [[ -z "${BASH_VERSINFO[0]:-}" || "${BASH_VERSINFO[0]}" -lt 4 ]]; then
@@ -93,11 +93,15 @@ _cli_i18n_init() {
         zh*) _CLI_I18N=([usage]="用法:" [description]="描述:" \
                        [available_commands]="可用命令:" [flags]="参数:" \
                        [command_options]="命令专属选项:" [no_flags]="  该命令无参数。" \
-                       [required]="(必填)" [examples]="示例:" [orphan_hint]="父命令缺失" [no_commands_hint]="（暂无命令：用 bash-cli.sh add <name> --main-script <cli> 添加）") ;;
+                       [required]="(必填)" [examples]="示例:" [orphan_hint]="父命令缺失" [no_commands_hint]="（暂无命令：用 bash-cli.sh add <name> --main-script <cli> 添加）" \
+                         [completion_hint]="bash 补全：运行 <cli> completion bash 生成，或查看 <cli> completion --help" \
+                         [other_commands]="其他") ;;
         *)   _CLI_I18N=([usage]="USAGE:" [description]="DESCRIPTION:" \
                        [available_commands]="AVAILABLE COMMANDS:" [flags]="FLAGS:" \
                        [command_options]="COMMAND SPECIFIC OPTIONS:" [no_flags]="  No flags available for this command." \
-                       [required]="(required)" [examples]="EXAMPLES:" [orphan_hint]="parent command missing" [no_commands_hint]="(no commands yet: add one with 'bash-cli.sh add <name> --main-script <cli>')") ;;
+                       [required]="(required)" [examples]="EXAMPLES:" [orphan_hint]="parent command missing" [no_commands_hint]="(no commands yet: add one with 'bash-cli.sh add <name> --main-script <cli>')" \
+                         [completion_hint]="bash completion: run '<cli> completion bash' to generate, or '<cli> completion --help'" \
+                         [other_commands]="OTHER") ;;
     esac
 }
 _cli_t() { local k="$1"; printf '%s' "${_CLI_I18N[$k]:-$1}"; }
@@ -567,9 +571,29 @@ _cli_validate_flag_value() {
 # 隐藏命令 __complete：供 bash 补全脚本调用
 cli_register_command "__complete" "cli__complete_func" "internal completion" "" ""
 cli_hide_command "__complete"
+
+# 可见命令 completion：生成 bash 补全脚本（cobra 的 completion 子命令）
+cli_register_command "completion" "cli_completion_func" \
+    "生成 shell 补全脚本" \
+    "输出 bash 补全脚本；装到补全目录后即可 Tab 补全命令与 flag。用法: <cli> completion [bash]" \
+    "<cli> completion bash > /etc/bash_completion.d/$(basename "$0" .sh)"
+cli_register_flag "completion" "shell" "" "bash" "目标 shell（bash）" "string" "false"
+cli_expect_args "completion" 0 1
+# 框架内置命令（不参与"空项目"判定）
+declare -A _CLI_BUILTIN_CMD=([completion]=1 [__complete]=1)
 # 隐藏全局 flag：输出 bash 补全脚本
 cli_register_global_flag "generate-completion" "" "false" "Print bash completion script and exit." "bool" "false"
 cli_hide_flag "root" "generate-completion"
+
+# completion 命令：输出补全脚本
+cli_completion_func() {
+    local shell="${1:-$(cli_get_flag shell)}"
+    [[ "$shell" == "bash" || -z "$shell" ]] || {
+        echo "Error: 目前只支持 bash（收到: $shell）" >&2
+        return "$CLI_EX_USAGE"
+    }
+    _cli_emit_completion
+}
 _cli_wrap() {
     local text="$1"
     local indent="  "
@@ -676,11 +700,6 @@ cli_display_help() {
                 _g_bucket["$_g"]+="$sub_cmd"$'\n'
             fi
         done
-        for _g in "${_g_plain[@]}"; do
-            _disp="${_g#"$cmd_path".}"
-            [[ "$cmd_path" == "root" ]] && _disp="$_g"
-            printf "  %-20s %s\n" "$_disp" "${CLI_COMMAND_DESCRIPTIONS["$_g"]}"
-        done
         # 若声明了显式顺序，按其排序
         if (( ${#_CLI_GROUP_ORDER[@]} > 0 )); then
             local -a _g_sorted=() _g_rest=()
@@ -697,6 +716,17 @@ cli_display_help() {
             done
             _g_order=("${_g_sorted[@]}" "${_g_rest[@]}")
         fi
+        # 真实（非内置）命令数：为 0 时给出"如何添加命令"的提示
+        local _real_count=0 _rc_cmd
+        for _rc_cmd in "${sub_commands[@]}"; do
+            [[ -v _CLI_BUILTIN_CMD["$_rc_cmd"] ]] && continue
+            (( _real_count++ ))
+        done
+        if (( _real_count == 0 )); then
+            echo ""
+            echo "  $(_cli_t no_commands_hint)"
+        fi
+
         local _line
         for _g in "${_g_order[@]}"; do
             echo ""
@@ -706,6 +736,15 @@ cli_display_help() {
                 printf "  %-20s %s\n" "$_line" "${CLI_COMMAND_DESCRIPTIONS["$_line"]}"
             done <<< "${_g_bucket["$_g"]}"
         done
+        # 未分组命令放在分组之后（有分组时才加小标题）
+        if (( ${#_g_plain[@]} > 0 )); then
+            (( ${#_g_order[@]} > 0 )) && { echo ""; printf "  %s:\n" "$(_cli_t other_commands)"; }
+            for _g in "${_g_plain[@]}"; do
+                _disp="${_g#"$cmd_path".}"
+                [[ "$cmd_path" == "root" ]] && _disp="$_g"
+                printf "  %-20s %s\n" "$_disp" "${CLI_COMMAND_DESCRIPTIONS["$_g"]}"
+            done
+        fi
         echo ""
     fi
 
@@ -715,6 +754,7 @@ cli_display_help() {
         for _o in "${!CLI_COMMANDS[@]}"; do
             [[ "$_o" == "root" ]] && continue
             [[ -v _CLI_HIDDEN_CMD["$_o"] ]] && continue   # 框架内置命令不算"有命令"
+            [[ -v _CLI_BUILTIN_CMD["$_o"] ]] && continue
             [[ "$_o" == *.* ]] && { _any_orphan=true; break; }
         done
         if [[ "$_any_orphan" == "false" ]]; then
@@ -854,6 +894,17 @@ cli_display_help() {
         printf '%s\n' "$(_cli_t no_flags)"
     fi
     echo ""
+
+    # 页脚提示：让用户知道怎么拿到 bash 补全（否则功能无从发现）
+    if [[ "$cmd_path" == "root" ]]; then
+        local _self_name
+        _self_name="$(basename "$0")"
+        local _hint
+        _hint="$(_cli_t completion_hint)"
+        _hint="${_hint//<cli>/$_self_name}"
+        echo -e "${CLI_COLOR_CYAN}${_hint}${CLI_COLOR_RESET}"
+        echo ""
+    fi
 }
 
 

@@ -393,7 +393,7 @@ NO_COLOR=1 mycli --help    # 无颜色
 | 命令弃用标记 | ✅ | ✅ `cli_deprecate` |
 | **持久 flag 继承到子命令** | ✅ | ✅ `cli_register_persistent_flag` |
 | **flag 类型 int/duration/count/slice** | ✅ | ✅ 已支持 |
-| **Shell 补全（bash）** | ✅ | ✅ `--generate-completion` |
+| **Shell 补全（bash）** | ✅ `completion bash` | ✅ `completion bash`（帮助里可见） |
 | **Hook（PreRun/PostRun）** | ✅ | ✅ `cli_set_hook` |
 | 文档生成（man/markdown） | ✅ | ❌ 未实现 |
 | 配置中心（viper） | ✅ | ❌ 未实现 |
@@ -416,5 +416,5 @@ cli_register_flag "job" "retries" "r" "3" "重试" "int" "false"                
 cli_register_flag "job" "tags" "" "" "标签" "slice" "false"                   # 可重复
 cli_set_hook "root" pre preflight && cli_set_hook "job" post report           # hooks
 cli_set_group_order "查看" "操作"                                              # 分组顺序
-./mycli --generate-completion > /etc/bash_completion.d/mycli                 # 补全
+./mycli completion bash > /etc/bash_completion.d/mycli                        # 补全（root 帮助页脚会提示）
 ```

@@ -104,11 +104,6 @@ cli_display_help() {
                 _g_bucket["$_g"]+="$sub_cmd"$'\n'
             fi
         done
-        for _g in "${_g_plain[@]}"; do
-            _disp="${_g#"$cmd_path".}"
-            [[ "$cmd_path" == "root" ]] && _disp="$_g"
-            printf "  %-20s %s\n" "$_disp" "${CLI_COMMAND_DESCRIPTIONS["$_g"]}"
-        done
         # 若声明了显式顺序，按其排序
         if (( ${#_CLI_GROUP_ORDER[@]} > 0 )); then
             local -a _g_sorted=() _g_rest=()
@@ -125,6 +120,17 @@ cli_display_help() {
             done
             _g_order=("${_g_sorted[@]}" "${_g_rest[@]}")
         fi
+        # 真实（非内置）命令数：为 0 时给出"如何添加命令"的提示
+        local _real_count=0 _rc_cmd
+        for _rc_cmd in "${sub_commands[@]}"; do
+            [[ -v _CLI_BUILTIN_CMD["$_rc_cmd"] ]] && continue
+            (( _real_count++ ))
+        done
+        if (( _real_count == 0 )); then
+            echo ""
+            echo "  $(_cli_t no_commands_hint)"
+        fi
+
         local _line
         for _g in "${_g_order[@]}"; do
             echo ""
@@ -134,6 +140,15 @@ cli_display_help() {
                 printf "  %-20s %s\n" "$_line" "${CLI_COMMAND_DESCRIPTIONS["$_line"]}"
             done <<< "${_g_bucket["$_g"]}"
         done
+        # 未分组命令放在分组之后（有分组时才加小标题）
+        if (( ${#_g_plain[@]} > 0 )); then
+            (( ${#_g_order[@]} > 0 )) && { echo ""; printf "  %s:\n" "$(_cli_t other_commands)"; }
+            for _g in "${_g_plain[@]}"; do
+                _disp="${_g#"$cmd_path".}"
+                [[ "$cmd_path" == "root" ]] && _disp="$_g"
+                printf "  %-20s %s\n" "$_disp" "${CLI_COMMAND_DESCRIPTIONS["$_g"]}"
+            done
+        fi
         echo ""
     fi
 
@@ -143,6 +158,7 @@ cli_display_help() {
         for _o in "${!CLI_COMMANDS[@]}"; do
             [[ "$_o" == "root" ]] && continue
             [[ -v _CLI_HIDDEN_CMD["$_o"] ]] && continue   # 框架内置命令不算"有命令"
+            [[ -v _CLI_BUILTIN_CMD["$_o"] ]] && continue
             [[ "$_o" == *.* ]] && { _any_orphan=true; break; }
         done
         if [[ "$_any_orphan" == "false" ]]; then
@@ -282,6 +298,17 @@ cli_display_help() {
         printf '%s\n' "$(_cli_t no_flags)"
     fi
     echo ""
+
+    # 页脚提示：让用户知道怎么拿到 bash 补全（否则功能无从发现）
+    if [[ "$cmd_path" == "root" ]]; then
+        local _self_name
+        _self_name="$(basename "$0")"
+        local _hint
+        _hint="$(_cli_t completion_hint)"
+        _hint="${_hint//<cli>/$_self_name}"
+        echo -e "${CLI_COLOR_CYAN}${_hint}${CLI_COLOR_RESET}"
+        echo ""
+    fi
 }
 
 

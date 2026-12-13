@@ -1,5 +1,16 @@
 # Changelog
 
+## v1.4.1 (2026-12) — 补全功能可见化
+### 改进
+- **新增可见命令 `completion`**（cobra 惯例）：`<cli> completion bash` 输出补全脚本；
+  `--generate-completion` 保留为隐藏的脚本化入口
+- **根帮助页脚新增提示行**：`bash completion: run '<cli> completion bash' ...`（中英双语）
+- **帮助布局**：未分组命令统一放到分组之后，带 `OTHER:/其他` 小标题
+- 空项目判定改为"真实命令数为 0"（框架内置 `completion`/`__complete` 不再顶掉"暂无命令"提示）
+
+### 测试
+- 153 → **162 项断言**；新增补全可发现性 ×9
+
 ## v1.4.0 (2026-12) — flag 类型 / 持久 flag / Hooks / 补全
 ### 新增能力
 | 能力 | API | 对应 cobra |

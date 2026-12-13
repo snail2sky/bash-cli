@@ -232,6 +232,26 @@ _cli_validate_flag_value() {
 # 隐藏命令 __complete：供 bash 补全脚本调用
 cli_register_command "__complete" "cli__complete_func" "internal completion" "" ""
 cli_hide_command "__complete"
+
+# 可见命令 completion：生成 bash 补全脚本（cobra 的 completion 子命令）
+cli_register_command "completion" "cli_completion_func" \
+    "生成 shell 补全脚本" \
+    "输出 bash 补全脚本；装到补全目录后即可 Tab 补全命令与 flag。用法: <cli> completion [bash]" \
+    "<cli> completion bash > /etc/bash_completion.d/$(basename "$0" .sh)"
+cli_register_flag "completion" "shell" "" "bash" "目标 shell（bash）" "string" "false"
+cli_expect_args "completion" 0 1
+# 框架内置命令（不参与"空项目"判定）
+declare -A _CLI_BUILTIN_CMD=([completion]=1 [__complete]=1)
 # 隐藏全局 flag：输出 bash 补全脚本
 cli_register_global_flag "generate-completion" "" "false" "Print bash completion script and exit." "bool" "false"
 cli_hide_flag "root" "generate-completion"
+
+# completion 命令：输出补全脚本
+cli_completion_func() {
+    local shell="${1:-$(cli_get_flag shell)}"
+    [[ "$shell" == "bash" || -z "$shell" ]] || {
+        echo "Error: 目前只支持 bash（收到: $shell）" >&2
+        return "$CLI_EX_USAGE"
+    }
+    _cli_emit_completion
+}

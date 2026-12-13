@@ -649,6 +649,42 @@ FIRST=$(echo "$H" | grep -n "甲组" | head -1 | cut -d: -f1)
 SECOND=$(echo "$H" | grep -n "乙组" | head -1 | cut -d: -f1)
 assert_eq "true" "$([ -n "$FIRST" ] && [ -n "$SECOND" ] && [ "$FIRST" -lt "$SECOND" ] && echo true || echo false)" "分组按声明顺序显示"
 
+
+# ============ 32. 补全的可发现性 ============
+begin "补全功能可发现"
+P32=$(fixture t32)
+run OUT bash -c "cd '$P32' && ./app.sh --help"
+H="$(echo "$OUT" | strip_ansi)"
+assert_contains "$H" "completion" "根帮助列出 completion 命令"
+assert_contains "$H" "bash completion" "根帮助有补全提示行"
+assert_contains "$H" "app.sh completion bash" "提示里给出具体用法"
+run OUT bash -c "cd '$P32' && ./app.sh completion --help"
+assert_contains "$(echo "$OUT" | strip_ansi)" "生成 shell 补全脚本" "completion --help 有说明"
+run OUT bash -c "cd '$P32' && ./app.sh completion bash"
+assert_contains "$OUT" "complete -o nosort" "completion bash 输出脚本"
+run OUT bash -c "cd '$P32' && ./app.sh completion zsh"
+assert_rc 2 "$RUN_RC" "不支持的 shell rc2"
+run OUT bash -c "cd '$P32' && ./app.sh completion"
+assert_contains "$OUT" "complete -o nosort" "无参数默认 bash"
+
+begin "空项目：内置命令不算有命令"
+P33=$(fixture t33)
+rm -f "$P33"/commands/*.sh
+# 去掉 source 行（纯 bash 重写，避免 BSD sed -i 不兼容）
+_tmp_ps="$P33/app.sh.tmp"
+while IFS= read -r _l; do
+    case "$_l" in
+        *'commands/'*) continue ;;
+    esac
+    printf '%s\n' "$_l" >> "$_tmp_ps"
+done < "$P33/app.sh"
+mv "$_tmp_ps" "$P33/app.sh"
+chmod +x "$P33/app.sh"
+run OUT bash -c "cd '$P33' && ./app.sh --help"
+H="$(echo "$OUT" | strip_ansi)"
+assert_contains "$H" "no commands yet" "空项目仍提示如何添加命令"
+assert_contains "$H" "completion" "空项目也列出内置 completion"
+
 # ============ 汇总 ============
 TOTAL=$((PASS + FAIL))
 echo
